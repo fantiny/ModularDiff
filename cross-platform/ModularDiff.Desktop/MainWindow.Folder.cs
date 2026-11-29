@@ -7,6 +7,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using ModularDiff.Contracts;
 using ModularDiff.Core;
 
@@ -15,9 +16,14 @@ namespace ModularDiff.Desktop;
 public sealed partial class MainWindow
 {
     // ─── 目录视图状态 ───
-    // _folderAll 是"行条目"的当前清单:文件 + 只在一侧存在的目录。两侧都有的目录是结构(其下文件逐个列出),
-    // 不占行。清单始终按相对路径有序,增量只做最小的插入/替换,列表的滚动位置与选择因此得以保留。
+    // _folderAll 是清单:文件,和比较结果单列出来的目录(单侧的、读不了的、还在扫的,以及目录模块给两侧都有的目录的应答)。
+    // 清单始终按相对路径有序,增量只做最小的插入/替换。显示成树(FolderTree):目录 —— 结果里没单列的中间目录从文件路径合成 ——
+    // 是可折叠的节点,默认折叠;看得见的行由 _folderRows 同步成最小改动,列表的滚动位置与选择因此得以保留。
     private readonly List<FileComparison> _folderAll = [];
+    // 树跟着清单长:根波到了从快照建一棵,之后的增量一条条挂进这棵树(FolderTree.Add / Update),不重建 ——
+    // 每 120ms 一批增量都重建的话,大目录扫描期间界面就一直忙着建树(与 WPF 同:它也是 MergeAdded / ApplyFileUpdate)。
+    private FolderTree _folderTree = FolderTree.Build([]);
+    private readonly HashSet<string> _folderExpanded = new(StringComparer.OrdinalIgnoreCase);   // 展开着的目录(相对路径);没在里面就是折叠
     private readonly ObservableCollection<FileComparison> _folderRows = [];
     private readonly TextBox _folderSearch = new() { MinWidth = 230 };
     private readonly ToggleButton _folderRegex = new() { Content = ".*", MinWidth = 36, Padding = new Thickness(6, 4) };
@@ -36,7 +42,33 @@ public sealed partial class MainWindow
     public bool FolderCompareComplete { get; private set; }
     /// <summary>当前筛选下可见的行。</summary>
     public IReadOnlyList<FileComparison> FolderRows => _folderRows.ToArray();
+    /// <summary>目录页的列表本身(折叠钮、缩进都在它的行里)。测试用它看行的样子。</summary>
+    public Avalonia.Controls.ListBox FolderList => _files;
     public int FolderVisibleCount => _folderRows.Count;
+    /// <summary>筛选条上的"X 个可见文件 / Y 个文件"。</summary>
+    public string FolderCountText => _folderCount.Text ?? "";
+    /// <summary>一行在树里的深度:根上的文件和目录是 0,往下每一层加一。</summary>
+    public int FolderRowDepth(FileComparison row) => FolderTree.DepthOf(row.RelativePath);
+    /// <summary>一个目录此刻是否展开。名称筛选在用的时候树是全开的,与这里记的无关。</summary>
+    public bool IsFolderExpanded(string relativePath) => _folderExpanded.Contains(relativePath);
+    /// <summary>展开 / 折叠一个目录。</summary>
+    public void ToggleFolder(string relativePath)
+    {
+        if (!_folderExpanded.Remove(relativePath)) _folderExpanded.Add(relativePath);
+        RefreshFolderView(keepSelection: true);
+    }
+    /// <summary>全部展开:树成了平铺的清单(每一层都在)。</summary>
+    public void ExpandAllFolders()
+    {
+        foreach (var folder in _folderTree.Directories()) _folderExpanded.Add(folder);
+        RefreshFolderView(keepSelection: true);
+    }
+    /// <summary>全部折叠:只剩根上的目录和文件。</summary>
+    public void CollapseAllFolders()
+    {
+        _folderExpanded.Clear();
+        RefreshFolderView(keepSelection: true);
+    }
     /// <summary>当前清单里的文件总数(不含目录行)。</summary>
     public int FolderTotalFiles => _folderAll.Count(f => !f.IsDirectory);
     /// <summary>名称筛选非法(如无效正则)时的说明;合法时为 null。</summary>
@@ -49,7 +81,9 @@ public sealed partial class MainWindow
     {
         _folderSearch.TextChanged += (_, _) => ApplyFolderFilter();   // 每次按键即时筛选
         Tip(_folderSearch, "folder_search_tip"); Tip(_folderRegex, "folder_regex_name");
-        var bar = new WrapPanel { Orientation = Orientation.Horizontal, Children = { _folderSearch, _folderRegex, _folderStatusFilter, _folderCount } };
+        var expandAll = new Button { Content = "⇊", MinWidth = 32, Padding = new Thickness(8, 4) }; Tip(expandAll, "md_folder_expand_all_tip"); expandAll.Click += (_, _) => ExpandAllFolders();
+        var collapseAll = new Button { Content = "⇈", MinWidth = 32, Padding = new Thickness(8, 4) }; Tip(collapseAll, "md_folder_collapse_all_tip"); collapseAll.Click += (_, _) => CollapseAllFolders();
+        var bar = new WrapPanel { Orientation = Orientation.Horizontal, Children = { _folderSearch, _folderRegex, _folderStatusFilter, _folderCount, expandAll, collapseAll } };
         for (int i = 0; i < bar.Children.Count; i++) { if (bar.Children[i] is Control control) control.Margin = new Thickness(0, 0, 8, 0); }
         _folderRegex.IsCheckedChanged += (_, _) => ApplyFolderFilter();
         _folderStatusFilter.SelectionChanged += (_, _) =>
@@ -79,11 +113,44 @@ public sealed partial class MainWindow
         LocalizeFolderView();
     }
 
-    /// <summary>行模板按当前语言生成文本;语言切换时整体重建,已显示的行才会跟着换语言。</summary>
+    /// <summary>行模板按当前语言生成文本;语言切换时整体重建,已显示的行才会跟着换语言。
+    /// 目录行前面是折叠钮和缩进;文件行只有缩进(根上的文件两样都没有)。折叠钮的 ▸ / ▾ 由 UpdateFolderToggles 按当前状态写。</summary>
     private Avalonia.Controls.Templates.FuncDataTemplate<FileComparison> BuildFolderRowTemplate() => new((file, _) =>
-        file is null ? new TextBlock() : Columns(
+    {
+        if (file is null) return new TextBlock();
+        var texts = Columns(
             new TextBlock { Text = FolderRowText(file, left: true), Margin = new Thickness(4), FontFamily = new FontFamily("Cascadia Code,Menlo,DejaVu Sans Mono,monospace"), FontSize = 12 },
-            new TextBlock { Text = FolderRowText(file, left: false), Margin = new Thickness(4), FontFamily = new FontFamily("Cascadia Code,Menlo,DejaVu Sans Mono,monospace"), FontSize = 12 }, false));
+            new TextBlock { Text = FolderRowText(file, left: false), Margin = new Thickness(4), FontFamily = new FontFamily("Cascadia Code,Menlo,DejaVu Sans Mono,monospace"), FontSize = 12 }, false);
+        int depth = FolderTree.DepthOf(file.RelativePath);
+        if (!file.IsDirectory && depth == 0) return texts;
+        var gutter = new Panel { Width = 18 + depth * 16 };
+        if (file.IsDirectory)
+        {
+            // 不走 Tip():它把每个控件记进 _localized,而模板每实现一行就建一个按钮。提示随模板在换语言时重建。
+            var toggle = new Button { Content = "▸", Width = 18, Height = 18, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            Avalonia.Automation.AutomationProperties.SetAutomationId(toggle, "md_folder_expand_tip");
+            ToolTip.SetTip(toggle, Lang.Get("md_folder_expand_tip"));
+            toggle.Click += (_, _) => ToggleFolder(file.RelativePath);
+            gutter.Children.Add(toggle);
+        }
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        row.Children.Add(gutter);
+        Grid.SetColumn(texts, 1); row.Children.Add(texts);
+        return row;
+    });
+
+    /// <summary>已经实现的行上的折叠钮按当前状态写 ▸ / ▾(行的容器是留着复用的,不会因为展开状态变了就重建)。</summary>
+    private void UpdateFolderToggles()
+    {
+        bool searching = _folderNameFilter is { IsEmpty: false };
+        foreach (var toggle in _files.GetVisualDescendants().OfType<Button>())
+        {
+            if (Avalonia.Automation.AutomationProperties.GetAutomationId(toggle) != "md_folder_expand_tip") continue;
+            if (toggle.DataContext is not FileComparison row || !row.IsDirectory) continue;
+            toggle.Content = searching || _folderExpanded.Contains(row.RelativePath) ? "▾" : "▸";
+        }
+    }
 
     private void LocalizeFolderView()
     {
@@ -93,9 +160,6 @@ public sealed partial class MainWindow
         _files.ItemTemplate = BuildFolderRowTemplate();
         UpdateFolderCount();
     }
-
-    private static bool IsFolderRow(FileComparison entry) =>
-        !entry.IsDirectory || entry.Status is FileStatus.LeftOnly or FileStatus.RightOnly;
 
     // 键名不能由枚举名机械拼出:LeftOnly 对应的是 file_status_left_only(不是 file_status_leftonly)。
     // 机械拼接曾让单侧条目在界面上显示成原始键名 —— 单元测试只断言了"相同"状态,是视觉验收发现的。
@@ -111,11 +175,12 @@ public sealed partial class MainWindow
     });
     private static string EntryName(FileComparison entry) => Path.GetFileName(entry.RelativePath);
 
-    /// <summary>目录行某一侧显示的文本:状态用界面语言(不再输出枚举名),后跟路径、大小与修改时间、备注。</summary>
+    /// <summary>目录行某一侧显示的文本:状态用界面语言(不再输出枚举名),后跟这一级的名字(树里上级目录就在上面几行,
+    /// 不必把整条相对路径再念一遍)、大小与修改时间、备注。</summary>
     public string FolderRowText(FileComparison file, bool left)
     {
         if (left ? file.Status == FileStatus.RightOnly : file.Status == FileStatus.LeftOnly) return "—";
-        var text = new StringBuilder().Append(FolderStatusText(file.Status)).Append("  ").Append(file.RelativePath);
+        var text = new StringBuilder().Append(FolderStatusText(file.Status)).Append("  ").Append(EntryName(file));
         if (file.IsDirectory) text.Append('/');
         string? root = left ? _directory?.LeftPath : _directory?.RightPath;
         if (!file.IsDirectory && !string.IsNullOrEmpty(root))
@@ -173,8 +238,14 @@ public sealed partial class MainWindow
     {
         var keep = keepSelection ? _files.SelectedItems?.Cast<FileComparison>().Select(f => f.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
         var filter = _folderNameFilter;
-        var desired = _folderAll.Where(entry => PassesFolderFilter(entry) && (filter is null || filter.Matches(entry.RelativePath, EntryName(entry)))).ToArray();
+        // 名称筛选在用的时候树全开:找东西的人要看见匹配的行在哪儿。折叠着的时候,下面有过得去内容的目录也占一行。
+        bool searching = filter is { IsEmpty: false };
+        // 没有筛选(状态"全部"、名称为空):每一行都过得去 —— 直接告诉树,它就不必走遍折叠着的目录(大目录下每次刷新只碰看得见的行)。
+        bool everything = !searching && _folderStatus == 0;
+        var desired = _folderTree.Rows(everything ? null : entry => PassesFolderFilter(entry) && (filter is null || filter.Matches(entry.RelativePath, EntryName(entry))),
+            path => _folderExpanded.Contains(path), searching).ToArray();
         SyncRows(_folderRows, desired);
+        UpdateFolderToggles();
         if (keep is { Count: > 0 })
             foreach (var row in _folderRows)
                 if (keep.Contains(row.RelativePath)) _files.SelectedItems?.Add(row);
@@ -220,6 +291,9 @@ public sealed partial class MainWindow
         _folderScanRun = run;
         _scanStatus = _compareStatus = "";
         FolderCompareComplete = false;
+        // 新的一轮比较:树回到折叠(与 WPF 同,它在开始比较时丢掉整棵树)。放在这里,而不是等根波到达:
+        // 小目录比较得比定时器的一拍还快,根波增量会被随后到达的最终结果作废,永远到不了界面。
+        _folderExpanded.Clear();
         lock (_folderDeltas) _folderDeltas.Clear();
         if (!_folderUiTimer.IsEnabled) _folderUiTimer.Start();
     }
@@ -249,8 +323,8 @@ public sealed partial class MainWindow
     private string FolderProgressText() =>
         string.Join(" · ", new[] { _scanStatus, _compareStatus }.Where(s => s.Length > 0));
 
-    /// <summary>应用一条进度:根波快照替换清单,Added 只新增(迟到的占位绝不会覆盖已解析的行),
-    /// FileUpdate 原地解析。对顺序不敏感,所以即使宿主用异步投递的进度接收者也不会出错。</summary>
+    /// <summary>应用一条进度:根波快照替换清单(树从快照建一棵新的),Added 只新增(迟到的占位绝不会覆盖已解析的行),
+    /// FileUpdate 原地解析。清单和树一起改:增量挂进现有的树,不重建。对顺序不敏感,所以即使宿主用异步投递的进度接收者也不会出错。</summary>
     public void ApplyFolderProgress(ComparisonProgress progress)
     {
         ApplyFolderProgressCore(progress);
@@ -264,16 +338,17 @@ public sealed partial class MainWindow
         {
             _directory = partial;
             _folderAll.Clear();
-            foreach (var entry in partial.Files) if (IsFolderRow(entry)) InsertFolderEntry(entry);
+            foreach (var entry in partial.Files) InsertFolderEntry(entry);
+            _folderTree = FolderTree.Build(partial.Files);
             if (!Equals(_tabs.SelectedIndex, 2)) _tabs.SelectedIndex = 2;
         }
         if (progress.Added is { } added)
-            foreach (var entry in added) if (IsFolderRow(entry) && IndexOfFolderEntry(entry.RelativePath) < 0) InsertFolderEntry(entry);
+            foreach (var entry in added) if (IndexOfFolderEntry(entry.RelativePath) < 0) { InsertFolderEntry(entry); _folderTree.Add(entry); }
         if (progress.FileUpdate is { } update)
         {
             int at = IndexOfFolderEntry(update.RelativePath);
-            if (IsFolderRow(update)) { if (at >= 0) _folderAll[at] = update; else InsertFolderEntry(update); }
-            else if (at >= 0) _folderAll.RemoveAt(at);
+            if (at >= 0) _folderAll[at] = update; else InsertFolderEntry(update);
+            _folderTree.Update(update);
         }
         if (progress.Path.StartsWith("scan:", StringComparison.Ordinal))
             _scanStatus = progress.Path == "scan:root" ? Lang.Get("folder_scan_root") : Lang.Get("folder_scan_progress", progress.Completed);
@@ -303,8 +378,9 @@ public sealed partial class MainWindow
         _folderAll.Insert(low, entry);
     }
 
-    /// <summary>最终结果:清单重建为权威内容,选中项按路径保留,状态栏给出汇总。</summary>
-    private void ApplyFolderResult(ComparisonResult result, bool switchToTab = true)
+    /// <summary>最终结果:清单重建为权威内容,选中项按路径保留,状态栏给出汇总。<paramref name="tree"/> 是拿最终结果建好的树
+    /// (调用方在后台线程上建的);没给就在这里建。</summary>
+    private void ApplyFolderResult(ComparisonResult result, FolderTree? tree = null, bool switchToTab = true)
     {
         StopFolderScan();
         _directory = result; _pair = null;
@@ -312,7 +388,8 @@ public sealed partial class MainWindow
         _scanStatus = _compareStatus = "";
         var keep = _files.SelectedItems?.Cast<FileComparison>().Select(f => f.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _folderAll.Clear();
-        foreach (var entry in result.Files) if (IsFolderRow(entry)) InsertFolderEntry(entry);
+        foreach (var entry in result.Files) InsertFolderEntry(entry);
+        _folderTree = tree ?? FolderTree.Build(result.Files);
         _pickedLeft = _pickedRight = null;
         RefreshFolderView(keepSelection: false);
         if (keep is { Count: > 0 })

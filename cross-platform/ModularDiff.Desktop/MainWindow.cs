@@ -1012,12 +1012,14 @@ public sealed partial class MainWindow : Window
         StopFolderScan();
         // 十六进制 / 图片 / 出错的文件对没有文本会话:导出报告时用的就是这一次比较的结果。
         _pair = folderPair ? null : result;
+        // 大目录建树要上百毫秒:放到后台线程上去建(与 WPF 版同),界面线程只把它换上去。
+        FolderTree? builtTree = folderPair ? await Task.Run(() => FolderTree.Build(result.Files)) : null;
         if (folderPair)
         {
             // 扫描期间用户可能编辑了上一对文本:先问再丢弃。目录结果无论如何都落到列表里。
             bool keepSession = _session.Dirty && !await Leave();
             if (!keepSession) { _session.Clear(); RefreshEditors(); }
-            ApplyFolderResult(result, switchToTab: !keepSession);
+            ApplyFolderResult(result, builtTree, switchToTab: !keepSession);
             RecordRecent(left, right);
             if (result.Warnings.Count > 0) _status.Text += Environment.NewLine + string.Join(Environment.NewLine, result.Warnings.Select(Lang.Text));
             return;

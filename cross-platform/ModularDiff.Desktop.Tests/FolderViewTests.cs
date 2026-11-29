@@ -162,17 +162,22 @@ internal static class FolderViewTests
             var rootWave = new ComparisonResult(left, right, "directories", "myers",
                 [Entry("sub", FileStatus.Pending, directory: true, note: "子目录扫描中…"), Entry("same.txt", FileStatus.Pending, note: "内容比较中…"), Entry("diff.txt", FileStatus.Pending, note: "内容比较中…")], []);
             delta.ApplyFolderProgress(new(0, 0, "scan:root", PartialResult: rootWave));
-            // 清单按相对路径有序(与发现顺序无关):增量插入时已显示的行不会跳位。
-            check(delta.FolderRows.Select(f => f.RelativePath).SequenceEqual(["diff.txt", "same.txt"]), $"root wave should list the two root files in path order (folders present on both sides are structure): {string.Join(", ", delta.FolderRows.Select(f => f.RelativePath))}");
+            string Sub(params string[] parts) => Path.Combine(parts);
+            string[] Shown() => delta.FolderRows.Select(f => (f.IsDirectory ? "+" : "") + f.RelativePath).ToArray();
+            // 树:目录排在文件前;目录默认折叠(两侧都有的目录也是节点,不再是"结构")。
+            check(Shown().SequenceEqual(["+sub", "diff.txt", "same.txt"]), $"root wave: the folder (collapsed) then the two root files in path order: {string.Join(", ", Shown())}");
             check(delta.FolderRows.All(f => f.Status == FileStatus.Pending) && delta.StatusText.Contains(Lang.Get("folder_scan_root")), "root wave: rows pending and status bar announces the scan");
-            delta.ApplyFolderProgress(new(3, 0, "scan:wave:3", Added: [Entry(Path.Combine("sub", "nested.txt"), FileStatus.Pending, note: "内容比较中…"), Entry("onlyL", FileStatus.LeftOnly, directory: true)]));
-            check(delta.FolderRows.Count == 4 && delta.FolderRows.Any(f => f.RelativePath == Path.Combine("sub", "nested.txt")) && delta.FolderRows.Any(f => f.RelativePath == "onlyL"),
-                "an Added delta should grow the list, including a folder that exists on one side only");
+            delta.ApplyFolderProgress(new(3, 0, "scan:wave:3", Added: [Entry(Sub("sub", "nested.txt"), FileStatus.Pending, note: "内容比较中…"), Entry("onlyL", FileStatus.LeftOnly, directory: true)]));
+            check(Shown().SequenceEqual(["+onlyL", "+sub", "diff.txt", "same.txt"]) && !delta.IsFolderExpanded("sub"),
+                $"an Added delta shows the one-side-only folder at once; the file under the collapsed folder waits inside: {string.Join(", ", Shown())}");
+            delta.ToggleFolder("sub");
+            check(Shown().SequenceEqual(["+onlyL", "+sub", Sub("sub", "nested.txt"), "diff.txt", "same.txt"]) && delta.IsFolderExpanded("sub"),
+                $"opened, the folder shows what was added under it: {string.Join(", ", Shown())}");
             delta.ApplyFolderProgress(new(1, 3, "diff.txt", FileUpdate: Entry("diff.txt", FileStatus.Modified)));
-            check(delta.FolderRows.Count == 4 && delta.FolderRows.Single(f => f.RelativePath == "diff.txt").Status == FileStatus.Modified, "a FileUpdate should resolve its row in place");
+            check(delta.FolderRows.Count == 5 && delta.FolderRows.Single(f => f.RelativePath == "diff.txt").Status == FileStatus.Modified, "a FileUpdate should resolve its row in place");
             check(delta.StatusText.Contains(Lang.Get("folder_compare_progress", 1, 3, "diff.txt")), $"status bar should show compare progress: {delta.StatusText}");
             delta.ApplyFolderProgress(new(2, 3, "ghost.txt", FileUpdate: Entry("ghost.txt", FileStatus.Equal)));
-            check(delta.FolderRows.Count == 5 && delta.FolderRows.Any(f => f.RelativePath == "ghost.txt"), "an update for an entry that was never announced still shows up");
+            check(delta.FolderRows.Count == 6 && delta.FolderRows.Any(f => f.RelativePath == "ghost.txt"), "an update for an entry that was never announced still shows up");
             delta.ApplyFolderProgress(new(0, 0, "scan:wave", Added: [Entry("diff.txt", FileStatus.Pending, note: "内容比较中…")]));
             check(delta.FolderRows.Single(f => f.RelativePath == "diff.txt").Status == FileStatus.Modified, "a late placeholder must never overwrite an already-resolved row");
             delta.ApplyFolderProgress(new(1, 3, "diff.txt", FileUpdate: Entry("diff.txt", FileStatus.Error, note: "left: boom")));
@@ -180,22 +185,41 @@ internal static class FolderViewTests
 
             // ───────── 目录视图:文件夹的应答 ─────────
             // 目录模块在一个文件夹自己的列举完成时替它发出一次 FileUpdate(Total 为 0):空文件夹 → 相同,
-            // 只有一侧文件的文件夹 → 不同,文件还在比较 → 不发。两侧都有的文件夹不是行,应答不能凭空造出一行;
-            // 它也不是"内容比较 n/m",不能动状态栏。读不了的文件夹由一条错误条目取代,那条才是行。
+            // 只有一侧文件的文件夹 → 不同,文件还在比较 → 不发。它是树里的一个节点:应答改的是它那一行的状态,
+            // 既不是"内容比较 n/m",不能动状态栏。读不了的文件夹由一条错误条目取代。
             delta.ApplyFolderProgress(new(9, 0, "scan:wave:9", Added: [Entry("emptyBoth", FileStatus.Pending, directory: true, note: "子目录扫描中…"),
-                Entry("mixed", FileStatus.Pending, directory: true, note: "子目录扫描中…"), Entry("vault", FileStatus.Pending, directory: true, note: "子目录扫描中…")]));
-            check(delta.FolderRows.Count == 5, $"folders present on both sides are announced without becoming rows: {string.Join(", ", delta.FolderRows.Select(f => f.RelativePath))}");
+                Entry("mixed", FileStatus.Pending, directory: true, note: "子目录扫描中…"), Entry("vault", FileStatus.Pending, directory: true, note: "子目录扫描中…"),
+                Entry(Sub("mixed", "only-here.txt"), FileStatus.LeftOnly)]));
+            check(Shown().SequenceEqual(["+emptyBoth", "+mixed", "+onlyL", "+sub", Sub("sub", "nested.txt"), "+vault", "diff.txt", "ghost.txt", "same.txt"]),
+                $"folders the result lists are nodes of the tree, each with the status of what it holds: {string.Join(", ", Shown())}");
+            check(delta.FolderRows.Single(f => f.RelativePath == "mixed").Status == FileStatus.Modified,
+                "a folder's row shows what it holds, not its own entry: mixed is different while its entry still says pending (a file in it is on the left only)");
             string beforeAnswers = delta.StatusText;
-            foreach (var answer in new[] { Entry("emptyBoth", FileStatus.Equal, directory: true), Entry("mixed", FileStatus.Modified, directory: true), Entry("mixed", FileStatus.Pending, directory: true) })
+            // 空目录的状态就是它自己的条目;有内容的目录看内容 —— mixed 里有一个只在左侧的文件,自己的条目怎么说都是"有差异"。
+            foreach (var answer in new[] { Entry("emptyBoth", FileStatus.Equal, directory: true), Entry("mixed", FileStatus.Modified, directory: true),
+                Entry("mixed", FileStatus.Pending, directory: true), Entry("emptyBoth", FileStatus.Pending, directory: true) })
             {
                 delta.ApplyFolderProgress(new(9, 0, answer.RelativePath, FileUpdate: answer));
-                check(delta.FolderRows.Count == 5, $"a folder answer ({answer.RelativePath}: {answer.Status}) must not become a row: {string.Join(", ", delta.FolderRows.Select(f => f.RelativePath))}");
+                var answered = delta.FolderRows.Single(f => f.RelativePath == answer.RelativePath);
+                check(delta.FolderRows.Count == 9 && answered.Status == (answer.RelativePath == "mixed" ? FileStatus.Modified : answer.Status),
+                    $"a folder answer changes what its node shows and nothing else ({answer.RelativePath}: {answer.Status} -> {answered.Status}; {string.Join(", ", Shown())})");
             }
             check(delta.StatusText == beforeAnswers, $"a folder answer is news of the scan, not of a content compare: '{beforeAnswers}' became '{delta.StatusText}'");
+            delta.ApplyFolderProgress(new(9, 0, "scan:wave:9", Added: [Entry(Sub("mixed", "both.txt"), FileStatus.Equal)]));
+            check(delta.FolderRows.Count == 9 && !delta.FolderRows.Any(f => f.RelativePath == Sub("mixed", "both.txt")),
+                $"a file under a folder that is still collapsed waits inside: nothing new shows ({delta.FolderRows.Count} rows)");
+            delta.ToggleFolder("mixed");
+            check(Shown().Skip(1).Take(3).SequenceEqual([$"+{Sub("mixed")}", Sub("mixed", "both.txt"), Sub("mixed", "only-here.txt")]) && delta.FolderRows.Single(f => f.RelativePath == "mixed").Status == FileStatus.Modified,
+                $"opened, mixed shows its files — one side only — and is different: {string.Join(", ", Shown())}");
             delta.ApplyFolderProgress(new(9, 0, "vault", FileUpdate: Entry("vault", FileStatus.Error, note: "right: Access to the path is denied.")));
-            check(delta.FolderRows.Count == 6 && delta.FolderRows.Any(f => f.RelativePath == "vault" && f.Status == FileStatus.Error), "the error that replaces an unreadable folder is a row");
+            check(delta.FolderRows.Count == 11 && delta.FolderRows.Single(f => f.RelativePath == "vault").Status == FileStatus.Error
+                && Lang.Text(delta.FolderRows.Single(f => f.RelativePath == "vault").Note!) == Lang.Text("right: Access to the path is denied."), "the error that replaces an unreadable folder is the state of its node");
             delta.ApplyFolderProgress(new(9, 0, "vault", FileUpdate: Entry("vault", FileStatus.Equal, directory: true)));
-            check(delta.FolderRows.Count == 5 && !delta.FolderRows.Any(f => f.RelativePath == "vault"), "an entry that goes back to being a folder present on both sides stops being a row");
+            check(delta.FolderRows.Count == 11 && delta.FolderRows.Single(f => f.RelativePath == "vault").Status == FileStatus.Equal, "… and a folder that reads again is simply equal");
+            delta.CollapseAllFolders();
+            check(Shown().SequenceEqual(["+emptyBoth", "+mixed", "+onlyL", "+sub", "+vault", "diff.txt", "ghost.txt", "same.txt"]), $"collapsed at once: only the top level {string.Join(", ", Shown())}");
+            delta.ExpandAllFolders();
+            check(delta.FolderRows.Count == 11 && delta.FolderRows.Count(f => !f.IsDirectory) == 6 && delta.FolderTotalFiles == 6, $"expanded at once: all 11 nodes are rows, the 6 files among them ({delta.FolderRows.Count} rows)");
             delta.Close();
 
             // ───────── 会话 / 最近比较:两个下拉框从不是空白 ─────────
@@ -263,36 +287,55 @@ internal static class FolderViewTests
             foreach (var name in new[] { "src/a.cs", "src/b.txt", "readme.md", Path.Combine("docs", "deep", "c.cs"), Path.Combine("x", "y", "z.md") })
             {   Put(Path.Combine(filterRoot, "L"), name, "L\n"); Put(Path.Combine(filterRoot, "R"), name, name.EndsWith(".md") ? "R\n" : "L\n"); }
             var filtered = OpenFolder(pluginsPath, Path.Combine(filterRoot, "L"), Path.Combine(filterRoot, "R"), check, "filter");
+            // 树:目录默认折叠。筛选的断言看文件行;目录行(匹配项的上级)另有断言。
+            string[] FileRows() => filtered.FolderRows.Where(f => !f.IsDirectory).Select(f => f.RelativePath).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            string[] FolderRows() => filtered.FolderRows.Where(f => f.IsDirectory).Select(f => f.RelativePath).Order(StringComparer.OrdinalIgnoreCase).ToArray();
             int total = filtered.FolderRows.Count;
-            check(total == 5 && filtered.FolderTotalFiles == 5, $"5 files expected, got rows={total} total={filtered.FolderTotalFiles}");
+            check(total == 4 && filtered.FolderTotalFiles == 5 && filtered.FolderRows.Count(f => !f.IsDirectory) == 1 && !filtered.FolderRows.Any(f => f.IsDirectory && filtered.IsFolderExpanded(f.RelativePath)),
+                $"collapsed, the tree shows the root: three folders (closed) and the one file there — 5 files in all ({string.Join(", ", filtered.FolderRows.Select(f => f.RelativePath))}; rows={total} total={filtered.FolderTotalFiles})");
+            check(filtered.FolderRowDepth(filtered.FolderRows.First(f => f.RelativePath == "src")) == 0 && FolderTree.DepthOf(Path.Combine("src", "a.cs")) == 1 && FolderTree.DepthOf(Path.Combine("docs", "deep", "c.cs")) == 2, "depths: the root is 0, a level down 1, two down 2");
 
             filtered.SetFolderFilter("*.cs", regexMode: false, statusFilter: 0);
-            check(filtered.FolderRows.Select(f => f.RelativePath).Order().SequenceEqual(["docs/deep/c.cs".Replace('/', Path.DirectorySeparatorChar), "src/a.cs".Replace('/', Path.DirectorySeparatorChar)]),
+            check(FileRows().SequenceEqual(new[] { "docs/deep/c.cs", "src/a.cs" }.Select(p => p.Replace('/', Path.DirectorySeparatorChar))),
                 $"glob '*.cs' should match both .cs files at any depth: {string.Join(", ", filtered.FolderRows.Select(f => f.RelativePath))}");
-            check(filtered.FolderFilterError is null && filtered.FolderVisibleCount == 2 && filtered.FolderVisibleCount <= filtered.FolderTotalFiles, "filter counts");
+            check(FolderRows().SequenceEqual(new[] { "docs", "docs/deep", "src" }.Select(p => p.Replace('/', Path.DirectorySeparatorChar))),
+                $"a name filter opens the tree and shows the folders that lead to the matches: {string.Join(", ", FolderRows())}");
+            check(filtered.FolderFilterError is null && filtered.FolderRows.Count(f => !f.IsDirectory) == 2 && filtered.FolderRows.Count(f => !f.IsDirectory) <= filtered.FolderTotalFiles, "filter counts");
             filtered.SetFolderFilter("src", regexMode: false, statusFilter: 0);
-            check(filtered.FolderRows.Count == 2, $"substring should match the relative path: {string.Join(", ", filtered.FolderRows.Select(f => f.RelativePath))}");
+            check(FileRows().SequenceEqual(new[] { "src/a.cs", "src/b.txt" }.Select(p => p.Replace('/', Path.DirectorySeparatorChar))) && FolderRows().SequenceEqual(["src"]),
+                $"substring should match the relative path: {string.Join(", ", filtered.FolderRows.Select(f => f.RelativePath))}");
             filtered.SetFolderFilter("A.CS", regexMode: false, statusFilter: 0);
-            check(filtered.FolderRows.Count == 1, "name filter is case-insensitive");
+            check(FileRows().SequenceEqual(["src/a.cs".Replace('/', Path.DirectorySeparatorChar)]), "name filter is case-insensitive");
             filtered.SetFolderFilter(@"\.txt$|^docs", regexMode: true, statusFilter: 0);
-            check(filtered.FolderRows.Count == 2, $"regex mode: {string.Join(", ", filtered.FolderRows.Select(f => f.RelativePath))}");
+            check(FileRows().SequenceEqual(new[] { "docs/deep/c.cs", "src/b.txt" }.Select(p => p.Replace('/', Path.DirectorySeparatorChar))),
+                $"regex mode: {string.Join(", ", filtered.FolderRows.Select(f => f.RelativePath))}");
             filtered.SetFolderFilter("[", regexMode: true, statusFilter: 0);
             check(filtered.FolderRows.Count == 0 && !string.IsNullOrEmpty(filtered.FolderFilterError), "an invalid regex must show an error instead of throwing or matching everything");
             filtered.SetFolderFilter("", regexMode: false, statusFilter: 0);
-            check(filtered.FolderRows.Count == 5 && filtered.FolderFilterError is null, "clearing the filter restores every row and the error");
+            check(filtered.FolderRows.Count == 4 && filtered.FolderFilterError is null, "clearing the filter restores the collapsed tree and the error");
             filtered.SetFolderFilter("", regexMode: false, statusFilter: 1);   // 有差异:readme.md 与 x/y/z.md
-            check(filtered.FolderRows.Count == 2 && filtered.FolderRows.All(f => f.Status != FileStatus.Equal), "status filter 'differences' should keep only non-identical files");
+            check(FileRows().SequenceEqual(["readme.md"]) && FolderRows().SequenceEqual(["x"]) && filtered.FolderRows.All(f => f.Status != FileStatus.Equal),
+                $"status filter 'differences': the folder that holds a difference and the differing root file {string.Join(", ", filtered.FolderRows.Select(f => f.RelativePath))}");
             filtered.SetFolderFilter("", regexMode: false, statusFilter: 2);   // 相同:两个 .cs 与 src/b.txt
-            check(filtered.FolderRows.Count == 3 && filtered.FolderRows.All(f => f.Status == FileStatus.Equal), "status filter 'identical' should keep only identical files");
+            check(FileRows().Length == 0 && FolderRows().SequenceEqual(["docs", "src"]) && filtered.FolderRows.All(f => f.Status == FileStatus.Equal),
+                $"status filter 'identical': the two folders that hold only equal files and the equal root files; x (different inside) is gone {string.Join(", ", filtered.FolderRows.Select(f => f.RelativePath))}");
+            filtered.ToggleFolder("src");
+            check(FileRows().SequenceEqual(["src/a.cs", "src/b.txt"]) && filtered.FolderRows.Count == 4, "opening a folder under the same filter shows what passes inside it");
+            filtered.ToggleFolder("src");
             filtered.SetFolderFilter("*.cs", regexMode: false, statusFilter: 2);   // 名称与状态筛选叠加
-            check(filtered.FolderRows.Count == 2, "name and status filters should combine");
+            check(FileRows().Count() == 2, "name and status filters should combine");
             filtered.SetFolderFilter("", regexMode: false, statusFilter: 1);
             filtered.SetFolderFilter("", regexMode: false, statusFilter: 0);
 
-            // 行文本:状态用界面语言,不再输出枚举名;带上大小与修改时间。
+            // 行文本:状态用界面语言,不再输出枚举名;带上大小与修改时间。(先把树全展开,要看的行才在清单里。)
+            filtered.ExpandAllFolders();
             var row = filtered.FolderRows.First(f => f.RelativePath.EndsWith("a.cs", StringComparison.Ordinal));
             string zh = filtered.FolderRowText(row, left: true);
             check(zh.Contains(Lang.Get("file_status_equal")) && !LooksRaw(zh) && zh.Contains("a.cs") && zh.Contains("B"), $"row text should be localized and carry size: {zh}");
+            // 树里上级目录有自己的行:行文本只念这一级的名字(目录后面带斜杠),不再把整条相对路径重复一遍。
+            check(!zh.Contains("src") && !zh.Contains(Path.DirectorySeparatorChar.ToString()), $"a nested file's row names the file, not the path above it: {zh}");
+            string folderText = filtered.FolderRowText(filtered.FolderRows.First(f => f.IsDirectory && f.RelativePath == Path.Combine("src")), left: true);
+            check(folderText.EndsWith("src/", StringComparison.Ordinal) && !folderText.Contains("docs") && !folderText.Contains("a.cs"), $"a folder's row ends with its name and a slash: {folderText}");
             Lang.Apply("English");
             string en = filtered.FolderRowText(row, left: true);
             check(en.Contains(Lang.Get("file_status_equal")) && !en.Contains("相同"), $"row text should follow the UI language: {en}");
@@ -397,24 +440,31 @@ internal static class FolderViewTests
             while (!bars.FolderCompareComplete && DateTime.UtcNow < deadline) Pump(bars, 20);
             check(bars.FolderCompareComplete, $"committing the path bars should run the compare (status: {bars.StatusText})");
             check(bars.PathBarTexts.Left == left && bars.PathBarTexts.Right == right, $"paths should be normalised to absolute paths: {bars.PathBarTexts.Left} | {bars.PathBarTexts.Right}");
-            check(bars.FolderTotalFiles == 5 && bars.FolderRows.Count == 7, $"L vs R: 5 files plus the two one-side folders as rows (files={bars.FolderTotalFiles}, rows={bars.FolderRows.Count})");
-            check(bars.FolderRows.Count(f => f.IsDirectory) == 2 && bars.FolderRows.Where(f => f.IsDirectory).All(f => f.RelativePath is "onlyL" or "onlyR"),
-                "folders that exist on one side only are listed; folders present on both sides are structure");
+            // 树:根上的四个目录(折叠)—— 两侧都有的 emptyBoth、sub 也是节点 —— 然后根上的两个文件;sub 里的文件等展开。
+            check(bars.FolderTotalFiles == 5 && bars.FolderRows.Select(f => (f.IsDirectory ? "+" : "") + f.RelativePath).SequenceEqual(["+emptyBoth", "+onlyL", "+onlyR", "+sub", "diff.txt", "same.txt"]),
+                $"L vs R: the root's four folders, closed, then its two files — 5 files in all (files={bars.FolderTotalFiles}, rows={string.Join(", ", bars.FolderRows.Select(f => f.RelativePath))})");
+            check(bars.FolderRows.Single(f => f.RelativePath == "onlyL").Status == FileStatus.LeftOnly && bars.FolderRows.Single(f => f.RelativePath == "onlyR").Status == FileStatus.RightOnly
+                && bars.FolderRows.Single(f => f.RelativePath == "sub").Status == FileStatus.Modified && bars.FolderRows.Single(f => f.RelativePath == "emptyBoth").Status == FileStatus.Equal,
+                "the folders' rows: one side only, one side only, different inside, empty");
+            bars.ExpandAllFolders();
+            check(bars.FolderRows.Count == 9 && bars.FolderRows.Count(f => !f.IsDirectory) == 5, $"expanded: every file is a row ({bars.FolderRows.Count} rows)");
+            bars.CollapseAllFolders();
+            check(bars.FolderRows.Count == 6, $"collapsed again: 6 rows ({bars.FolderRows.Count})");
 
             // 真实的 Enter 按键事件走同一条路;比较进行中再次回车不应重入。
             // 真实的 Enter 按键走同一条路。判据不依赖时序:换一对"结果形态不同"的目录
-            // (L vs R 是 7 行:5 个文件 + 2 个单侧目录;筛选树是 5 行),看列表有没有变成新结果。
+            // (L vs R 折叠着是 6 行;筛选那对折叠着是 4 行),看列表有没有变成新结果。
             string filterLeft = Path.Combine(filterRoot, "L"), filterRight = Path.Combine(filterRoot, "R");
             bars.SetPathBars(filterLeft, filterRight);
             bars.PathBarBoxes[1].Focus();
             bars.KeyPressQwerty(Avalonia.Input.PhysicalKey.A, Avalonia.Input.RawInputModifiers.None);   // 普通按键
             Pump(bars);
-            check(bars.FolderRows.Count == 7, "a non-Enter key must not start a compare");
+            check(bars.FolderRows.Count == 6, "a non-Enter key must not start a compare");
             bars.KeyPressQwerty(Avalonia.Input.PhysicalKey.Enter, Avalonia.Input.RawInputModifiers.None);
             check(bars.PathBarTexts.Left == filterLeft && bars.PathBarTexts.Right == filterRight, "Enter should leave the resolved paths in the boxes");
             var enterDeadline = DateTime.UtcNow.AddSeconds(15);
-            while (bars.FolderRows.Count != 5 && DateTime.UtcNow < enterDeadline) Pump(bars, 20);
-            check(bars.FolderCompareComplete && bars.FolderRows.Count == 5 && bars.FolderTotalFiles == 5,
+            while (bars.FolderRows.Count != 4 && DateTime.UtcNow < enterDeadline) Pump(bars, 20);
+            check(bars.FolderCompareComplete && bars.FolderRows.Count == 4 && bars.FolderTotalFiles == 5,
                 $"Enter on a path box should run the compare for the typed pair (rows={bars.FolderRows.Count}, complete={bars.FolderCompareComplete}, status={bars.StatusText})");
             // 路径框里是相对写法(以当前工作目录为基准):提交后被规范成绝对路径 —— 之后"同路径重对齐"等判断才有稳定依据。
             Environment.CurrentDirectory = root;
@@ -432,8 +482,8 @@ internal static class FolderViewTests
             }
             finally { Environment.CurrentDirectory = originalDirectory; }
             enterDeadline = DateTime.UtcNow.AddSeconds(15);
-            while (bars.FolderRows.Count != 7 && DateTime.UtcNow < enterDeadline) Pump(bars, 20);
-            check(bars.FolderRows.Count == 7 && bars.FolderCompareComplete, "compare after a relative-path commit");
+            while (bars.FolderRows.Count != 6 && DateTime.UtcNow < enterDeadline) Pump(bars, 20);
+            check(bars.FolderRows.Count == 6 && bars.FolderCompareComplete, "compare after a relative-path commit");
             deadline = DateTime.UtcNow.AddSeconds(15);
             while (bars.FolderCompareComplete is false && DateTime.UtcNow < deadline) Pump(bars, 20);
             Pump(bars);

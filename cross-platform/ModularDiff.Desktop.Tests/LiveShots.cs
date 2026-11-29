@@ -112,6 +112,31 @@ internal static class LiveShots
         await Task.Delay(700);
         Shot(wrapped, "10-wrap-editing.png");
 
+        // 7 目录页的树:默认折叠;展开两层;名称筛选时全开、只列通向匹配项的目录。
+        string treeLeft = Path.Combine(root, "tree-L"), treeRight = Path.Combine(root, "tree-R");
+        void Put(string path, string text) { Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, text); }
+        Put(Path.Combine(treeLeft, "readme.md"), "same\n"); Put(Path.Combine(treeRight, "readme.md"), "same\n");
+        Put(Path.Combine(treeLeft, "notes.md"), "a\n"); Put(Path.Combine(treeRight, "notes.md"), "b\n");
+        Put(Path.Combine(treeLeft, "src", "a.cs"), "x\n"); Put(Path.Combine(treeRight, "src", "a.cs"), "y\n");
+        Put(Path.Combine(treeLeft, "src", "deep", "b.cs"), "y\n"); Put(Path.Combine(treeRight, "src", "deep", "b.cs"), "y\n");
+        Put(Path.Combine(treeRight, "docs", "manual.md"), "right only\n");
+        var tree = new MainWindow(["--plugins", pluginsPath, "--left", treeLeft, "--right", treeRight, "--auto-compare"])
+            { WindowStartupLocation = WindowStartupLocation.Manual, Position = new PixelPoint(80, 80), ShowActivated = false };
+        tree.Show();
+        var treeDeadline = DateTime.UtcNow.AddSeconds(15);
+        while (!tree.FolderCompareComplete && DateTime.UtcNow < treeDeadline) await Task.Delay(25);
+        await Task.Delay(800);
+        Console.WriteLine($"tree: {tree.FolderVisibleCount} rows, {tree.FolderTotalFiles} files in all, '{tree.FolderCountText}'");
+        Shot(tree, "11-tree.png");
+        tree.ToggleFolder(Path.Combine("src")); tree.ToggleFolder(Path.Combine("src", "deep"));
+        await Task.Delay(500);
+        Shot(tree, "12-tree-open.png");
+        tree.SetFolderFilter("*.cs", regexMode: false, statusFilter: 0);
+        await Task.Delay(500);
+        Console.WriteLine($"tree, searched: {tree.FolderVisibleCount} rows, '{tree.FolderCountText}'");
+        Shot(tree, "13-tree-filter.png");
+        tree.Close();
+
         // 7 英语、深色,带替换一行。
         Palette.SetDark(true); Palette.SaveLanguage("English"); Lang.Apply("English");
         var english = await Open([codeLeft, codeRight]);
