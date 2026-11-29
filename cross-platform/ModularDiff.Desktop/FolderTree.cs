@@ -51,7 +51,7 @@ internal sealed class FolderTree
         foreach (var entry in entries)
         {
             token.ThrowIfCancellationRequested();
-            tree.Walk(entry, newest: false, out _);
+            tree.Walk(entry, newest: false);
         }
         RollUp(tree._roots);
         return tree;
@@ -66,29 +66,23 @@ internal sealed class FolderTree
 
     private void Apply(FileComparison entry, bool newest)
     {
-        var chain = Walk(entry, newest, out var touched);
-        // 自下而上:这一条经过的目录重新汇总。它自己没变、下面也没变的,上面都不会变 —— 到此为止。
-        bool below = true;
+        // 自下而上:这一条经过的目录重新汇总。文件的状态就是它那条结果的状态,Walk 已经写了。
+        // 试过"它自己没变、下面也没变就到此为止":三十万条挂进去量不出差别,不值得多那一段。
+        var chain = Walk(entry, newest);
         for (int i = chain.Length - 1; i >= 0; i--)
         {
             var node = chain[i];
-            if (!below && !touched[i]) break;
-            if (!node.IsDirectory) { below = touched[i]; continue; }   // 文件的状态就是它那条结果的状态
+            if (!node.IsDirectory) continue;
             var status = Aggregate(node);
-            // 新来的、换过条目的、多了一侧的、状态变了的:它的行换一个新对象(清单同步时才替换那一行),上面那位也要重算。
-            // 状态变没变要在写回之前比:最后那一格的结果换了,Walk 已经把它的状态写成了新结果的状态。
-            below = touched[i] || status != node.Status;
-            node.Status = status;
-            if (below) node.Synthesized = null;
+            if (status != node.Status) { node.Status = status; node.Synthesized = null; }   // 状态变了:行换一个新对象,清单同步时才替换那一行
         }
     }
 
-    /// <summary>把一条结果挂进树:沿途缺的节点建出来(建的时候按顺序插好),两侧存在与否并上去,最后那一格记下这条结果。
-    /// <paramref name="touched"/>:这一格自己有没有变(新建、翻转成目录、多了一侧、换了一条结果)。</summary>
-    private Node[] Walk(FileComparison entry, bool newest, out bool[] touched)
+    /// <summary>把一条结果挂进树:沿途缺的节点建出来(建的时候按顺序插好),两侧存在与否并上去,最后那一格记下这条结果。</summary>
+    private Node[] Walk(FileComparison entry, bool newest)
     {
         string[] parts = entry.RelativePath.Split(Separators, StringSplitOptions.RemoveEmptyEntries);
-        var chain = new Node[parts.Length]; touched = new bool[parts.Length];
+        var chain = new Node[parts.Length];
         Node? parent = null; string path = "";
         bool onLeft = entry.Status != FileStatus.RightOnly, onRight = entry.Status != FileStatus.LeftOnly;
         for (int i = 0; i < parts.Length; i++)
@@ -99,25 +93,22 @@ internal sealed class FolderTree
                 node = new Node { Name = parts[i], RelativePath = path };
                 _nodes.Add(path, node);
                 Insert(parent is null ? _roots : parent.Children, node);
-                touched[i] = true;
             }
             chain[i] = node;
-            bool wasLeft = node.LeftExists, wasRight = node.RightExists;
             node.LeftExists |= onLeft; node.RightExists |= onRight;
-            touched[i] |= node.LeftExists != wasLeft || node.RightExists != wasRight;
             bool wasDirectory = node.IsDirectory;
             if (i == parts.Length - 1)
             {
                 // 文件之后又以目录的身份出现(或者反过来):目录说了算,条目留着。
                 node.IsDirectory |= entry.IsDirectory;
-                if (newest || node.Listed is null || entry.IsDirectory && !node.Listed.IsDirectory) { touched[i] |= !ReferenceEquals(node.Listed, entry); node.Listed = entry; node.Status = entry.Status; }
+                if (newest || node.Listed is null || entry.IsDirectory && !node.Listed.IsDirectory)
+                { node.Listed = entry; node.Status = entry.Status; node.Synthesized = null; }   // 换了条目:行换一个新对象(备注、单侧、读不了都跟着条目走)
             }
             else node.IsDirectory = true;
             if (node.IsDirectory != wasDirectory)
             {   // 先当文件排了进去,后来才知道是目录:挪到目录那一段去
                 (parent is null ? _roots : parent.Children).Remove(node);
                 Insert(parent is null ? _roots : parent.Children, node);
-                touched[i] = true;
             }
             parent = node;
         }
