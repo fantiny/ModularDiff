@@ -256,9 +256,7 @@ public sealed partial class MainWindow
         var filter = _folderNameFilter;
         // 名称筛选在用的时候树全开:找东西的人要看见匹配的行在哪儿。折叠着的时候,下面有过得去内容的目录也占一行。
         bool searching = filter is { IsEmpty: false };
-        // 没有筛选(状态"全部"、名称为空):每一行都过得去 —— 直接告诉树,它就不必走遍折叠着的目录(大目录下每次刷新只碰看得见的行)。
-        bool everything = !searching && _folderStatus == 0;
-        var desired = _folderTree.Rows(everything ? null : entry => PassesFolderFilter(entry) && (filter is null || filter.Matches(entry.RelativePath, EntryName(entry))),
+        var desired = _folderTree.Rows(entry => PassesFolderFilter(entry) && (filter is null || filter.Matches(entry.RelativePath, EntryName(entry))),
             path => _folderExpanded.Contains(path), searching).ToArray();
         SyncRows(_folderRows, desired);
         UpdateFolderToggles();

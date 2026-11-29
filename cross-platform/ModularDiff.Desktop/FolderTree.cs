@@ -165,27 +165,26 @@ internal sealed class FolderTree
         return FileStatus.Equal;
     }
 
-    /// <summary>看得见的行,按树的顺序。<paramref name="passes"/> 是筛选(状态、名称都算在里面),null 表示没有筛选、每一行都过得去 ——
-    /// 那时折叠着的目录不必走下去(五万个文件、全部折叠:只碰看得见的那几百行);
+    /// <summary>看得见的行,按树的顺序。<paramref name="passes"/> 是筛选(状态、名称都算在里面);
     /// <paramref name="isExpanded"/> 说一个目录是不是展开的;<paramref name="openEverything"/> 是名称筛选在用 —— 那时全部展开。
+    /// 走的是整棵树(三十万个文件全部折叠:约十毫秒)—— 试过"没有筛选时折叠的目录不必走下去",省下的只有这几毫秒,不值得多一条分支。
     /// 折叠的目录只占自己一行,但它下面有过得去的内容时也在(看得出里面有东西);没有内容、自己也过不去的目录不占行。</summary>
-    public IReadOnlyList<FileComparison> Rows(Func<FileComparison, bool>? passes, Func<string, bool>? isExpanded = null, bool openEverything = false)
+    public IReadOnlyList<FileComparison> Rows(Func<FileComparison, bool> passes, Func<string, bool>? isExpanded = null, bool openEverything = false)
     {
         var rows = new List<FileComparison>();
         void Visit(Node node)
         {
             if (!node.IsDirectory)
             {
-                if (passes is null || passes(node.Listed!)) rows.Add(node.Listed!);
+                if (passes(node.Listed!)) rows.Add(node.Listed!);
                 return;
             }
             bool open = openEverything || isExpanded?.Invoke(node.RelativePath) == true;
-            if (!open && passes is null) { rows.Add(node.Row); return; }   // 没有筛选:它一定占一行,下面的不必看
             int start = rows.Count;
             foreach (var child in node.Children) Visit(child);
             int content = rows.Count - start;                 // 下面看得见的内容
             if (!open) rows.RemoveRange(start, content);
-            if (passes is null || passes(node.Row) || content > 0) rows.Insert(start, node.Row);
+            if (passes(node.Row) || content > 0) rows.Insert(start, node.Row);
         }
         foreach (var root in _roots) Visit(root);
         return rows;

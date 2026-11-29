@@ -181,9 +181,6 @@ internal static class FolderTreeTests
             var partly = randomTree.Rows(All, d => openSet.Contains(d));
             Require(partly.Where(r => !r.IsDirectory).Select(r => r.RelativePath).Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(
                 files.Where(f => FoldersAbove(f.RelativePath).All(openSet.Contains)).Select(f => f.RelativePath).Order(StringComparer.OrdinalIgnoreCase)), "collapsed here and there, a file shows iff every folder above it is open");
-            // 没有筛选(passes 为 null)与"每一行都过得去"是同一个结果 —— 前者不必走遍折叠着的目录
-            Require(Same(randomTree.Rows(null, d => openSet.Contains(d)), partly) && Same(randomTree.Rows(null, null, openEverything: true), opened)
-                && Same(randomTree.Rows(null, Never), randomTree.Rows(All, Never)), "no filter (null) and everything-passes give the same rows");
             // 增量长出来的树 = 拿最终条目建出来的树:按随机次序一条条 Add,中间穿插 Update(等待中的解析成真正的状态;备注换了 —— 两侧有没有不变)
             var grown = FolderTree.Build([]);
             var latest = new Dictionary<string, FileComparison>(StringComparer.OrdinalIgnoreCase);
@@ -213,7 +210,6 @@ internal static class FolderTreeTests
             Require(Same(grown.Rows(All, Always), reference.Rows(All, Always)), $"… and the same rows opened up ({Difference(grown.Rows(All, Always), reference.Rows(All, Always))})");
             Require(Same(grown.Rows(r => r.Status == wanted, d => openSet.Contains(d)), reference.Rows(r => r.Status == wanted, d => openSet.Contains(d))),
                 $"… the same rows under the status filter, folded here and there ({Difference(grown.Rows(r => r.Status == wanted, d => openSet.Contains(d)), reference.Rows(r => r.Status == wanted, d => openSet.Contains(d)))})");
-            Require(Same(grown.Rows(null, d => openSet.Contains(d)), grown.Rows(All, d => openSet.Contains(d))), "… and no filter means every row, for the grown tree too");
             Require(grown.Directories().SequenceEqual(reference.Directories()),
                 $"… the same folders in the same order (grown {string.Join(", ", grown.Directories().Take(10))} | built {string.Join(", ", reference.Directories().Take(10))})");
             rounds++;
@@ -269,10 +265,11 @@ internal static class FolderTreeTests
         check(Same(growing.Rows(All, Always), manyBuilt.Rows(All, Always)) && growing.NodeCount == manyBuilt.NodeCount,
             $"three hundred thousand files added one by one give the tree built from the lot ({growing.NodeCount} nodes)");
         scale.Restart();
-        var top = growing.Rows(null, Never);
+        scale.Restart();
+        var top = growing.Rows(All, Never);
         long topTime = scale.ElapsedMilliseconds;
-        check(Same(top, manyBuilt.Rows(All, Never)) && top.Count < 1000, $"… and with everything folded and no filter, the rows are the root's own, found without walking the tree ({top.Count} rows)");
-        check(adding < 2500 && topTime < 20, $"a tree grows in time for the scan's batches and its top comes at once: adding 300,000 entries {adding} ms (building {building} ms), the top rows {topTime} ms");
+        check(Same(top, manyBuilt.Rows(All, Never)) && top.Count < 1000, $"… and with everything folded the rows are the root's own, in a few milliseconds ({top.Count} rows in {topTime} ms)");
+        check(adding < 2500 && topTime < 40, $"a tree grows in time for the scan's batches and its rows come in time too: adding 300,000 entries {adding} ms (building {building} ms), the folded rows {topTime} ms");
     }
 
     private static void Press(MainWindow window, Avalonia.Input.PhysicalKey key)
