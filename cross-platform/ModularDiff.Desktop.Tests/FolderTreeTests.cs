@@ -251,9 +251,10 @@ internal static class FolderTreeTests
         var moved = FolderTree.Build([]); moved.Add(Entry("z")); moved.Add(Entry("a.txt")); moved.Add(Entry("z", FileStatus.LeftOnly, directory: true, note: "后来才知道是目录"));
         check(Show(moved.Rows(All, Always)) == "+z|a.txt" && Row(moved.Rows(All, Always), "z").Note == "后来才知道是目录", $"a path that turns out to be a folder moves in among the folders ({Show(moved.Rows(All, Always))})");
 
-        // ───────── 规模:五万个文件一条条挂进长着的树;没有筛选时取行只碰看得见的 ─────────
-        var many = new List<FileComparison>(50_000); var seenMany = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        while (many.Count < 50_000)
+        // ───────── 规模:三十万个文件一条条挂进长着的树(扫描期间每 120ms 一批,挂一条是微秒级的事);没有筛选时取行只碰看得见的 ─────────
+        const int scaleFiles = 300_000;
+        var many = new List<FileComparison>(scaleFiles); var seenMany = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (many.Count < scaleFiles)
         {
             string topFolder = names[random.Next(names.Length)] + random.Next(40);   // a few hundred folders at the top, the rest below
             string path = P([topFolder, .. RandomPath()]);
@@ -266,12 +267,12 @@ internal static class FolderTreeTests
         var manyBuilt = FolderTree.Build(many);
         long building = scale.ElapsedMilliseconds - adding;
         check(Same(growing.Rows(All, Always), manyBuilt.Rows(All, Always)) && growing.NodeCount == manyBuilt.NodeCount,
-            $"fifty thousand files added one by one give the tree built from the lot ({growing.NodeCount} nodes)");
+            $"three hundred thousand files added one by one give the tree built from the lot ({growing.NodeCount} nodes)");
         scale.Restart();
         var top = growing.Rows(null, Never);
         long topTime = scale.ElapsedMilliseconds;
         check(Same(top, manyBuilt.Rows(All, Never)) && top.Count < 1000, $"… and with everything folded and no filter, the rows are the root's own, found without walking the tree ({top.Count} rows)");
-        check(adding < 1000 && topTime < 10, $"a tree grows in time for the scan's batches and its top comes at once: adding 50,000 entries {adding} ms (building {building} ms), the top rows {topTime} ms");
+        check(adding < 2500 && topTime < 20, $"a tree grows in time for the scan's batches and its top comes at once: adding 300,000 entries {adding} ms (building {building} ms), the top rows {topTime} ms");
     }
 
     private static void Press(MainWindow window, Avalonia.Input.PhysicalKey key)
