@@ -9,6 +9,10 @@ using ModularDiff.Contracts;
 using ModularDiff.Core;
 using ModularDiff.Desktop;
 
+// ─── 实机模式(dotnet run --project ModularDiff.Desktop.Tests -c Release -- --live <插件目录> <输出目录>):真实窗口、真实渲染器、
+// 逐状态截图,见 LiveShots。只在显示器醒着时手动跑;在无头平台搭起来之前就分出去。───
+if (args.Length == 3 && args[0] == "--live") { LiveShots.Run(args[1], args[2]); return; }
+
 // ─── 测试隔离:本进程绝不能碰真实用户数据 ───
 // 此前每个 --auto-compare 测试窗口都把临时路径写进用户真实的「最近比较」列表,并把用户的界面语言
 // 偏好覆盖成中文。现在所有持久化位置(最近比较/命名会话/主题/语言/同步历史)先重定向到私有目录,

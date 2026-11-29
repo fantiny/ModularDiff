@@ -30,6 +30,12 @@
 dotnet run --project ModularDiff.Desktop.Tests -c Release -- <插件目录>
 ```
 
+实机截图(只在显示器醒着时手动跑,不进套件):用真实的平台后端开真实窗口,按脚本做几个动作 —— 就地编辑、查找与替换、复制行到对侧、语法着色、英语和深色 —— 每个状态调用系统的 `screencapture` 截一张图。无头套件看不到真窗口、真字体、真窗口服务器上的偏差。它同样只用私有的数据目录:
+
+```bash
+dotnet run --project ModularDiff.Desktop.Tests -c Release -- --live <插件目录> <输出目录>
+```
+
 ## 构建和运行
 
 需要 .NET 10 SDK；首次构建需要联网下载 NuGet 包。自包含发布后，使用者无需安装 .NET。动态插件需要保留独立 DLL，因此关闭裁剪和单文件发布。

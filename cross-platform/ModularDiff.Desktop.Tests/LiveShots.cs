@@ -1,0 +1,108 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using ModularDiff.Contracts;
+using ModularDiff.Core;
+using ModularDiff.Desktop;
+
+/// <summary>实机模式(dotnet run --project ModularDiff.Desktop.Tests -c Release -- --live <插件目录> <输出目录>):用真实的平台后端开真实窗口,
+/// 按脚本做几个动作,每个状态调用系统的 screencapture 截一张图。无头套件验证的是逻辑和布局;这里多出来的是真窗口、真渲染器、
+/// 真字体、真窗口服务器 —— -6661 那类问题,以及焦点、缩放、字体回退引起的偏差,只有这里看得见。
+/// 只在显示器醒着、有人在机器旁时手动跑;不进套件。和套件一样:持久化位置全部重定向到私有目录,绝不碰用户的真实数据。
+/// 系统不允许本进程发合成按键(需要辅助功能权限),所以动作走进程内的入口,与界面测试用的是同一批。</summary>
+internal static class LiveShots
+{
+    public static void Run(string pluginsPath, string output)
+    {
+        string privateData = Path.Combine(Path.GetTempPath(), "ModularDiff.Desktop.Tests-live-data-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(privateData);
+        Environment.SetEnvironmentVariable(AppPaths.OverrideVariable, privateData);
+        output = Path.GetFullPath(output);
+        Directory.CreateDirectory(output);
+        AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace().SetupWithoutStarting();
+        var stop = new CancellationTokenSource();
+        Dispatcher.UIThread.Post(async () =>
+        {
+            try { await Scenario(pluginsPath, output); Console.WriteLine("LIVE DONE: " + output); }
+            catch (Exception ex) { Console.WriteLine("LIVE FAILED: " + ex.Message); Environment.ExitCode = 1; }
+            finally { stop.Cancel(); }
+        });
+        Dispatcher.UIThread.MainLoop(stop.Token);   // the platform's own loop: windows come up and render through it
+    }
+
+    private static async Task Scenario(string pluginsPath, string output)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "ModularDiff-live-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string left = Path.Combine(root, "L.txt"), right = Path.Combine(root, "R.txt");
+        File.WriteAllText(left, "a\nb\nc\nd\ne\nf\ng\n"); File.WriteAllText(right, "a\nx\nc\nd\ne\nx\ng\n");
+        string codeLeft = Path.Combine(root, "Calculator.cs"), codeRight = Path.Combine(root, "Calculator.remote.cs");
+        File.WriteAllText(codeLeft, "namespace Demo;\n\npublic sealed class Calculator\n{\n    public int Sum(int a, int b) => a + b;\n\n    // Multiply with overflow checks.\n    public int Multiply(int a, int b) => checked(a * b);\n}\n");
+        File.WriteAllText(codeRight, "namespace Demo;\n\npublic sealed class Calculator\n{\n    public int Sum(int a, int b) => a - b;\n\n    public int Multiply(int a, int b) => checked(a * b);\n}\n");
+
+        async Task<MainWindow> Open(string[] paths)
+        {
+            var window = new MainWindow(["--plugins", pluginsPath, "--left", paths[0], "--right", paths[1], "--auto-compare"])
+            { WindowStartupLocation = WindowStartupLocation.Manual, Position = new PixelPoint(80, 80), ShowActivated = false };
+            window.Show();
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (window.GetVisualDescendants().OfType<AlignedRowsView>().All(view => view.RowCount == 0) && DateTime.UtcNow < deadline) await Task.Delay(25);
+            await Task.Delay(800);   // let it settle, and let it render
+            return window;
+        }
+        void Shot(MainWindow window, string name)
+        {
+            window.UpdateLayout();
+            // The whole frame — the title bar above the client area (28 points on macOS) included — and a little of the desktop around it.
+            // window.Position is the frame's top-left, not the client area's.
+            var position = window.Position; var size = window.Bounds.Size;
+            var capture = new ProcessStartInfo("screencapture") { UseShellExecute = false };
+            foreach (var argument in new[] { "-x", "-R", $"{position.X - 6},{position.Y - 6},{(int)Math.Ceiling(size.Width) + 12},{(int)Math.Ceiling(size.Height) + 40}", Path.Combine(output, name) })
+                capture.ArgumentList.Add(argument);
+            using var process = Process.Start(capture);
+            process?.WaitForExit();
+            Console.WriteLine($"shot {name}: window at {position.X},{position.Y}, {size.Width}x{size.Height}, rows {window.GetVisualDescendants().OfType<AlignedRowsView>().FirstOrDefault()?.RowCount}, status '{window.StatusText}'");
+        }
+
+        // 1 打开即比较。
+        var edited = await Open([left, right]);
+        Shot(edited, "01-open.png");
+
+        // 2 就地编辑:输入框里是 D;关掉编辑框之后,那一行还是 D,状态栏提示未对齐。
+        edited.BeginEditRow(3, true);
+        var cell = edited.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "CellEditor" && t.IsVisible);
+        cell.Text = "D"; await Task.Delay(600);
+        Shot(edited, "02-editing.png");
+        cell.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        await Task.Delay(600);
+        Shot(edited, "03-edited.png");
+
+        // 3 查找,然后替换:替换一行露在查找行下面,匹配处铺色、当前匹配描边。
+        edited.FindText = "D"; edited.ReplaceText = "x"; edited.ShowReplace();
+        await Task.Delay(600);
+        Shot(edited, "04-replace.png");
+        edited.ReplaceOne();
+        await Task.Delay(600);
+        Shot(edited, "05-replaced.png");
+
+        // 4 把一行复制到对侧:它落在被复制那一行的对侧。
+        var copied = await Open([left, right]);
+        copied.CopyToSide(copied.GetVisualDescendants().OfType<AlignedRowsView>().Single().Rows[2], fromLeft: true);
+        await Task.Delay(600);
+        Shot(copied, "06-copied.png");
+
+        // 5 代码文件:语法着色。
+        var code = await Open([codeLeft, codeRight]);
+        Shot(code, "07-code.png");
+
+        // 6 英语、深色,带替换一行。
+        Palette.SetDark(true); Palette.SaveLanguage("English"); Lang.Apply("English");
+        var english = await Open([codeLeft, codeRight]);
+        english.FindText = "int"; english.ShowReplace();
+        await Task.Delay(600);
+        Shot(english, "08-english-dark-replace.png");
+    }
+}
