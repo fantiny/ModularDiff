@@ -129,7 +129,7 @@ public sealed partial class MainWindow
         LocalizeFolderView();
     }
 
-    /// <summary>行模板按当前语言生成文本;语言切换时整体重建,已显示的行才会跟着换语言。
+    /// <summary>行模板按当前语言生成文本(每次实现一行都重新取);语言切换时页签条重新挂载(ApplyLanguage),行的容器跟着重新生成,已显示的行才会换语言。
     /// 目录行前面是折叠钮和缩进;文件行只有缩进(根上的文件两样都没有)。折叠钮的 ▸ / ▾ 由 UpdateFolderToggles 按当前状态写。</summary>
     private Avalonia.Controls.Templates.FuncDataTemplate<FileComparison> BuildFolderRowTemplate() => new((file, _) =>
     {
