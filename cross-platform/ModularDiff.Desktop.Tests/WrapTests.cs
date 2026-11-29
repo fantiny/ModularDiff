@@ -171,6 +171,15 @@ internal static class WrapTests
             Pump(pair, 150);
             check(view.RowHeightOf(1) == lines[1] * 22 && view.CellRect(1, true).Height == view.CellRect(1, false).Height && view.CellRect(1, true).Y == view.CellRect(1, false).Y,
                 $"both sides of a row are as high as the taller one, so they stay aligned (left {view.CellRect(1, true).Height}, right {view.CellRect(1, false).Height}; {lines[1]} lines expected)");
+            EditCell(pair, 1, false, X(200, 'w'), check);      // now the right side is the longer one
+            Pump(pair, 150);
+            check(view.RowHeightOf(1) == Ceil(200, c) * 22 && view.CellRect(1, true).Height == Ceil(200, c) * 22 && view.CellRect(1, false).Height == Ceil(200, c) * 22,
+                $"whichever side is longer decides the height: now the right one (left {view.CellRect(1, true).Height}, right {view.CellRect(1, false).Height}; {Ceil(200, c)} lines expected)");
+            check(Enumerable.Range(0, 5).All(i => view.RowAt(view.RowTopOf(i)) == i) && view.RowAt(view.RowTopOf(2) + 21.9) == 2 && view.RowAt(view.RowTopOf(3) - 0.1) == 2,
+                $"a coordinate belongs to the row it is in, boundaries included ({string.Join(",", Enumerable.Range(0, 5).Select(i => view.RowAt(view.RowTopOf(i))))})");
+            EditCell(pair, 1, false, X(70), check);          // back to the left side being the longer one, as the rest expects
+            Pump(pair, 150);
+            check(view.RowHeightOf(1) == lines[1] * 22, $"… and back once the right side is short again ({view.RowHeightOf(1)})");
 
             // 命中:长行第三条视觉行上的点击落在那一行(不折行时这个纵坐标已经在好几行之外)
             Point deep = InWindow(view, pair, glyphX, tops[3] + 2 * 22 + 11);
@@ -218,6 +227,8 @@ internal static class WrapTests
                 $"a match that crosses from one visual line to the next is painted on both ({onFirst}; {onSecond}; beside it {beside})");
             // 当前匹配的描边:第一段在它自己的左边缘,第二段在这条视觉行的开头
             check(Orange(outlineFirst) && Orange(outlineSecond), $"the outline follows the match onto the next visual line ({outlineFirst}; {outlineSecond})");
+            var pastSecond = Pixel(found, InWindow(foundView, found, 46 + (6 - (c - (c - 2))) * foundView.CharacterWidth + 0.5 * foundView.CharacterWidth, rowTop + 22 + 3));
+            check(!Amber(pastSecond), $"the second part of the match ends where the match does, four columns into the visual line ({pastSecond})");
             found.Close();
 
             // 折行的绘制里 Tab 占 4 列(画成 4 个空格),和高亮的位置同一个算法
