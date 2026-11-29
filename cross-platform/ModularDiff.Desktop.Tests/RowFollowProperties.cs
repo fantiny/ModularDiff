@@ -108,9 +108,29 @@ internal static class RowFollowProperties
         // A line number the rows skip with the count right all the same: nothing says where in the text that line is.
         check(RowFollow.Follow([new(0, Cell("a", 1), null), new(1, Cell("c", 3), null)], true, "a\nb\nc\n", "a\nB\nc\n") is null, "rows that skip a line in the middle are not followed");
 
+        // Marks: a row the edit made the same on both sides is no difference any more; one it made different is, a block of its own
+        // when the row was in none — numbered after the blocks that exist.
+        var madeEqual = RowFollow.Follow([new(0, Cell("a", 1), Cell("a", 1)), new(1, Cell("b", 2), null, 0), new(2, null, Cell("x", 2), 0)], false, "a\nx\n", "a\nb\nx\n", fillRows: [1]);
+        check(madeEqual is not null && madeEqual.Rows[1].HunkId == -1 && madeEqual.Rows[2].HunkId == 0 && madeEqual.Rows[0].HunkId == -1,
+            $"a row made equal on both sides loses its mark; the other rows keep theirs ({Describe(madeEqual)}; marks {string.Join(",", madeEqual?.Rows.Select(row => row.HunkId) ?? [])})");
+        var madeDifferent = RowFollow.Follow([new(0, Cell("a", 1), Cell("a", 1)), new(1, Cell("c", 2), Cell("c", 2)), new(2, Cell("z", 3), null, 3)], true, "a\nc\nz\n", "a\nD\nz\n");
+        check(madeDifferent is not null && madeDifferent.Rows[0].HunkId == -1 && madeDifferent.Rows[1].HunkId == 4 && madeDifferent.Rows[2].HunkId == 3,
+            $"a row made different gets a block of its own, after the ones that exist ({Describe(madeDifferent)}; marks {string.Join(",", madeDifferent?.Rows.Select(row => row.HunkId) ?? [])})");
+        var keptBlock = RowFollow.Follow([new(0, Cell("a", 1), Cell("A", 1), 2)], true, "a\n", "b\n");
+        check(keptBlock is not null && keptBlock.Rows[0].HunkId == 2, "a row that stays different keeps the block it was in");
+        var endings = RowFollow.Follow([new(0, Cell("a", 1, "CRLF"), Cell("b", 1, "CRLF"), 0)], true, "a\r\n", "a\n");
+        check(endings is not null && endings.Rows[0].HunkId == 0 && endings.Rows[0].Left!.Ending == "LF",
+            $"with the text now the same and the line ending not, the row stays a difference ({Describe(endings)}; marks {endings?.Rows[0].HunkId})");
+        var bothChanged = RowFollow.Follow([new(0, Cell("a", 1, "CRLF"), Cell("a", 1, "LF"), 0)], true, "a\r\n", "a\n");
+        check(bothChanged is not null && bothChanged.Rows[0].HunkId == -1, "… and once text and line ending are the same, it is none");
+
         // Two separate changes in one edit: lines that are in both texts keep their rows, wherever they are in the changed stretch.
         var scattered = RowFollow.Follow([new(0, Cell("a", 1), null), new(1, Cell("b", 2), null), new(2, Cell("c", 3), null), new(3, Cell("d", 4), null)], true, "a\nb\nc\nd", "A\nb\nc\nD");
         check(scattered is not null && Describe(scattered) == "A|∅ ; b|∅ ; c|∅ ; D|∅ ← 0,1,2,3", $"the lines that stayed keep their rows in the middle of a wider change ({Describe(scattered)})");
+        // … and their marks: of two changes with an unchanged line between them, that line is not made a difference.
+        var marks = RowFollow.Follow([new(0, Cell("a", 1), Cell("a", 1)), new(1, Cell("b", 2), Cell("b", 2)), new(2, Cell("c", 3), Cell("c", 3)), new(3, Cell("d", 4), Cell("d", 4))], true, "a\nb\nc\nd", "A\nb\nc\nD");
+        check(marks is not null && marks.Rows[0].HunkId >= 0 && marks.Rows[3].HunkId >= 0 && marks.Rows[1].HunkId == -1 && marks.Rows[2].HunkId == -1,
+            $"of two changes with unchanged lines between them, only the changed lines are marked ({Describe(marks)}; marks {string.Join(",", marks?.Rows.Select(row => row.HunkId) ?? [])})");
     }
 
     public static void Run(Action<bool, string> check)
@@ -182,6 +202,15 @@ internal static class RowFollowProperties
                     }
                     else if (!targets.Add(to)) wrong.Add($"old row {i} shares its new row with another");
                     else if (!ReferenceEquals((left ? result.Rows[to].Right : result.Rows[to].Left), (left ? rows[i].Right : rows[i].Left))) wrong.Add($"old row {i} lost its other side");
+                    else if ((left ? rows[i].Left : rows[i].Right) is { } was && (left ? result.Rows[to].Right : result.Rows[to].Left) is { } other)
+                    {
+                        // A row whose text or line ending on this side changed is marked exactly when the two sides differ. (The random rows
+                        // carry random marks, so a row that only moved says nothing: it keeps whatever mark it had.)
+                        if ((left ? result.Rows[to].Left : result.Rows[to].Right) is not { } mine) continue;   // the line went: nothing to mark
+                        if (mine.Text == was.Text && mine.Ending == was.Ending) continue;
+                        bool same = mine.Text == other.Text && mine.Ending == other.Ending;
+                        if (same != (result.Rows[to].HunkId < 0)) wrong.Add($"row {i}: {(same ? "the same on both sides but marked as a difference" : "different on both sides but not marked")}");
+                    }
                 }
                 // A row that no old row became is a new one: it carries a line of this side and nothing of the other.
                 addedRows += result.Rows.Count - targets.Count;

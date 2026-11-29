@@ -80,6 +80,8 @@ internal static class RowFollowTests
             check(typedView.RowCount == 9 && Layout(typedView) == "a|a ; ∅|x ; b|∅ ; D|c ; d|d ; e|e ; ∅|x ; f|∅ ; g|g",
                 $"the row shows the edited text where it was, and nothing moved ({Layout(typedView)})");
             check(typedView.Rows[3].Left is { LineNumber: 3 }, "the edited row keeps its line number");
+            check(typedView.Rows[3].HunkId >= 0 && typedView.Rows[0].HunkId < 0 && typedView.Rows[1].HunkId >= 0 && typedView.Rows[2].HunkId == typedView.Rows[1].HunkId,
+                $"the edited row is a difference now and is marked; the rows that did not change keep their marks (marks {string.Join(",", typedView.Rows.Select(row => row.HunkId))})");
             check(typed.StatusText.Contains(Lang.Get("hunks_unaligned")), $"until ⟳ the status says the blocks are not aligned (shows '{typed.StatusText}')");
             // 查找是在屏幕上的行文字里找的:行跟着文字走,匹配也跟着走
             typed.FindCaseSensitive = true; typed.FindText = "E"; Pump(typed, 100);   // the sample has lower-case e's only
@@ -125,11 +127,14 @@ internal static class RowFollowTests
             copies.CopyToSide(copiesView.Rows[2], fromLeft: true); Pump(copies, 300);
             check(copies.SessionText.Right == "a\nx\nb\nc\nd\ne\nx\ng\n", $"the first line copied arrives on the right ('{Show(copies.SessionText.Right)}')");
             check(copiesView.Rows[2].Right is { Text: "b", LineNumber: 3 } && copiesView.RowCount == 9, "the screen shows it on the row it was copied to");
+            check(copiesView.Rows[2].HunkId < 0 && copiesView.Rows[1].HunkId >= 0,
+                $"the row is the same on both sides now and is no longer marked; the line that exists on the right only still is (marks {string.Join(",", copiesView.Rows.Select(row => row.HunkId))})");
             copies.CopyToSide(copiesView.Rows[7], fromLeft: true); Pump(copies, 300);
             check(copies.SessionText.Right == "a\nx\nb\nc\nd\ne\nx\nf\ng\n",
                 $"the second line copied arrives too, and the first one is still there ('{Show(copies.SessionText.Right)}')");
             check(copiesView.Rows[7].Right is { Text: "f", LineNumber: 8 } && copiesView.Rows[2].Right?.Text == "b" && RightNumbers(copiesView) == "1,2,3,4,5,6,7,8,9",
                 $"both are on their rows, numbered as they are in the file ({Layout(copiesView)}; right {RightNumbers(copiesView)})");
+            check(copiesView.Rows[7].HunkId < 0 && copiesView.Rows[6].HunkId >= 0 && copiesView.Rows[2].HunkId < 0, "and marked as what they are: equal rows unmarked, the right-only lines marked");
             copies.Close();
 
             // ───────── 对侧先前的修改不会被复制盖掉;复制的是这一行现在的文字 ─────────

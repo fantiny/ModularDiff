@@ -95,6 +95,16 @@ internal static class RowFollow
 
         int shift = newMiddle - oldMiddle;
         TextCell Cell(int line) => new(first + line + 1, newLines[line].Text, newLines[line].Ending, []);
+        // 块标记是上一次比较留下的。文字变过的那一行,标记按现在的样子改:两侧(文字和行尾)完全一样就不再是差异;
+        // 两侧不一样就是差异 —— 原来在块里就留在原块,不在就自成一个新块,编号排在现有块的后面。别的行不动。
+        int nextHunk = rows.Count == 0 ? 0 : rows.Max(row => row.HunkId) + 1;
+        int Mark(AlignedRow row, TextCell mine)
+        {
+            var other = left ? row.Right : row.Left;
+            if (other is null) return row.HunkId;
+            if (mine.Text == other.Text && mine.Ending == other.Ending) return -1;
+            return row.HunkId >= 0 ? row.HunkId : nextHunk++;
+        }
         AlignedRow New(int line, int hunk) => new(-1, left ? Cell(line) : null, left ? null : Cell(line), hunk);
         var beforeRow = added.Where(item => item.Before).ToLookup(item => item.Row, item => (item.NewLine, item.Hunk));
         var afterRow = added.Where(item => !item.Before).GroupBy(item => item.Row).ToDictionary(group => group.Key, group => group.ToArray());
@@ -107,6 +117,7 @@ internal static class RowFollow
             var row = rows[index];
             foreach (var (line, hunk) in beforeRow[index]) result.Add(New(line, hunk));
             AlignedRow? updated = row;
+            int mark = row.HunkId;
             if ((left ? row.Left : row.Right) is { } cell)
             {
                 int line = cell.LineNumber - 1;
@@ -118,11 +129,16 @@ internal static class RowFollow
                 {
                     int to = taken[line - first];
                     next = cell with { LineNumber = first + to + 1, Ending = newLines[to].Ending, Text = newLines[to].Text, Highlights = [] };
+                    mark = Mark(row, next);
                 }
                 if (next is null && (left ? row.Right : row.Left) is null) { map[index] = -1; continue; }   // nothing on either side any more
-                updated = left ? row with { Left = next } : row with { Right = next };
+                updated = left ? row with { Left = next, HunkId = mark } : row with { Right = next, HunkId = mark };
             }
-            else if (filled.TryGetValue(index, out int into)) updated = left ? updated with { Left = Cell(into) } : updated with { Right = Cell(into) };
+            else if (filled.TryGetValue(index, out int into))
+            {
+                var intoCell = Cell(into);
+                updated = left ? updated with { Left = intoCell, HunkId = Mark(row, intoCell) } : updated with { Right = intoCell, HunkId = Mark(row, intoCell) };
+            }
             map[index] = result.Count;
             result.Add(updated);
             if (afterRow.TryGetValue(index, out var behind)) foreach (var item in behind) result.Add(New(item.NewLine, item.Hunk));
