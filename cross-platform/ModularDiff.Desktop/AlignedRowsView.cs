@@ -28,6 +28,122 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
     private int _primary = -1, _anchor = -1;
     private bool _dragging;
     private bool _vertical;
+    // ─── 自动换行(⌥Z,或工具栏的 ↩):过长的行按字符列折成几条视觉行,一行的高度取两侧的较大值,两边保持对齐。
+    // 与 WPF 的 WrapLines 同一套算法:一条视觉行放得下的列数由宽度定(下限 10),Tab 占 4 列,宽字符占 2 列、放不下就整段挪到下一条。
+    // 关着的时候这些都不参与 —— 行高、位置仍是乘法,布局与原先逐像素一致。───
+    private bool _wrap;
+    private int _wrapColumns = -1;
+    private double _laidOutWidth = double.NaN;
+    private double _viewTop, _viewHeight;   // 上一次绘制时视口在内容里的位置
+    private int[] _lines = [];        // 开着换行时每一行的视觉行数(两侧的较大值)
+    private double[] _tops = [];      // 开着换行时每一行顶部的前缀和;末尾多一项是总高
+    private sealed class Counted(int columns, int left, int right) { public readonly int Columns = columns, Left = left, Right = right; }
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<AlignedRow, Counted> _lineCache = new();
+    /// <summary>开着换行时一条视觉行放得下的列数;没开为 -1。</summary>
+    public int WrapColumns => _wrap ? _wrapColumns : -1;
+    /// <summary>一格的视觉行数(不折行时为 1)。宿主据此决定就地编辑框随行变高,还是对超长行退回单行。</summary>
+    public int VisualLinesOf(int index, bool left) => (uint)index < (uint)_rows.Count ? LinesOf(left ? _rows[index].Left : _rows[index].Right) : 1;
+    /// <summary>一格超过这个视觉行数,编辑框就不再随行变高:文本框给一条很长的折行文本排版是超线性的(十万字符的一行要十几秒)。</summary>
+    public const int MostLinesForATallEditor = 40;
+    /// <summary>正在用单行编辑框编辑、视图暂不画其折行文字的那一格(见 MostLinesForATallEditor);没有为 null。</summary>
+    private (int Row, bool Left)? _hiddenCell;
+    public (int Row, bool Left)? HiddenCell { get => _hiddenCell; set { if (_hiddenCell == value) return; _hiddenCell = value; InvalidateVisual(); } }
+    public bool Wrap
+    {
+        get => _wrap;
+        set { if (_wrap == value) return; _wrap = value; if (_wrap) LayoutRows(Bounds.Width); InvalidateMeasure(); InvalidateVisual(); }
+    }
+    private double Step => RowHeight * (_vertical ? 2 : 1);   // 上下布局里一条视觉行占两条(左上、右下)
+    private double HalfWidth => Math.Max(80, Bounds.Width / 2);
+    /// <summary>一行顶部在内容里的位置。</summary>
+    public double RowTopOf(int index) => _wrap && (uint)index < (uint)_lines.Length ? _tops[index] : index * Step;
+    /// <summary>一行的高度;上下布局里含左右两条。</summary>
+    public double RowHeightOf(int index) => _wrap && (uint)index < (uint)_lines.Length ? _lines[index] * Step : Step;
+    /// <summary>纵坐标落在哪一行。折行时在高度的前缀和上二分;负坐标算第 0 行(和原先一样)。</summary>
+    public int RowAt(double y)
+    {
+        if (!_wrap) return (int)(y / Step);
+        if (y < 0 || _lines.Length == 0) return 0;
+        int low = 0, high = _lines.Length;
+        while (low < high)
+        {
+            int middle = (low + high + 1) / 2;
+            if (_tops[middle] <= y) low = middle; else high = middle - 1;
+        }
+        return low;
+    }
+    /// <summary>按宽度重排:一条视觉行多少列,每行几条、从哪里开始。行对象没换(文字没动)就沿用上次数出来的结果。</summary>
+    private void LayoutRows(double width)
+    {
+        _laidOutWidth = width;
+        int count = _rows.Count;
+        _lines = new int[count]; _tops = new double[count + 1];
+        _wrapColumns = ColumnsThatFit(_vertical ? width : Math.Max(80, width / 2));
+        for (int i = 0; i < count; i++)
+        {
+            _tops[i] = i == 0 ? 0 : _tops[i - 1] + _lines[i - 1] * Step;
+            if (!_lineCache.TryGetValue(_rows[i], out var counted) || counted.Columns != _wrapColumns)
+            {
+                counted = new Counted(_wrapColumns, LinesOf(_rows[i].Left), LinesOf(_rows[i].Right));
+                _lineCache.AddOrUpdate(_rows[i], counted);
+            }
+            _lines[i] = Math.Max(counted.Left, counted.Right);
+        }
+        _tops[count] = count == 0 ? 0 : _tops[count - 1] + _lines[count - 1] * Step;
+    }
+    private int LinesOf(TextCell? cell) => cell is null ? 1 : VisualLines(cell.Text, _wrapColumns);
+    /// <summary>这个宽度的一条视觉行放得下多少列:去掉行号列和行尾标记的地方;至少 10 列。</summary>
+    internal static int ColumnsThatFit(double bandWidth) => Math.Max(10, (int)Math.Floor((bandWidth - NumberWidth - MarkerWidth) / CharWidth + 1e-9));
+    /// <summary>一个字符占几列:Tab 4 列,CJK 等宽字符 2 列,代理对的后一半不另算(一个表情 2 列,不是 4 列)。</summary>
+    internal static int Columns(char c) => char.IsLowSurrogate(c) ? 0 : c == '\t' ? 4 : c > 0x2FFF ? 2 : 1;
+    /// <summary><paramref name="text"/> 在一条视觉行 <paramref name="columns"/> 列时占几条视觉行(至少 1)。放不下的字符整段挪到下一条,不劈开。</summary>
+    internal static int VisualLines(string text, int columns)
+    {
+        int lines = 1, used = 0;
+        foreach (char c in text)
+        {
+            int width = Columns(c);
+            if (used + width > columns) { lines++; used = 0; }
+            used += width;
+        }
+        return lines;
+    }
+    /// <summary>依次给出每一条视觉行:序号,和它在文本里的起止(字符下标,止不含)。</summary>
+    internal static IEnumerable<(int Line, int Start, int End)> Slices(string text, int columns)
+    {
+        int line = 0, start = 0, used = 0;
+        for (int i = 0; i < text.Length; i++)
+        {
+            int width = Columns(text[i]);
+            if (used + width > columns) { yield return (line, start, i); line++; start = i; used = 0; }
+            used += width;
+        }
+        yield return (line, start, text.Length);
+    }
+    /// <summary>从字符 <paramref name="from"/> 到 <paramref name="until"/> 一共占多少列。</summary>
+    internal static int ColumnsIn(string text, int from, int until)
+    {
+        int columns = 0;
+        for (int i = from; i < until; i++) columns += Columns(text[i]);
+        return columns;
+    }
+    /// <summary>第 <paramref name="visual"/> 条视觉行上第 <paramref name="column"/> 列处的字符下标(那一列上或它之后第一个字符的);越过行尾就是行尾。</summary>
+    internal static int CharacterAt(string text, int columns, int visual, int column)
+    {
+        int line = 0, used = 0;
+        for (int i = 0; i < text.Length; i++)
+        {
+            int width = Columns(text[i]);
+            if (used + width > columns)
+            {
+                if (line == visual) return i;   // 这一条视觉行到头了
+                line++; used = 0;
+            }
+            if (line == visual && used >= column) return i;
+            used += width;
+        }
+        return text.Length;
+    }
     private readonly Dictionary<int, int> _bookmarks = new();
     // ─── 查找:两侧的行文本里都找。行集合一换就按原查询重找 ───
     private readonly List<(int Row, bool Left, int Start, int Length)> _findMatches = [];
@@ -48,28 +164,23 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
     }
     private void OnPaletteChanged() => InvalidateVisual();
     /// <summary>上下布局(true=左右两侧改为上下两栏);渲染与命中统一走 Band 几何。</summary>
-    public bool Vertical { get => _vertical; set { if (_vertical == value) return; _vertical = value; InvalidateMeasure(); InvalidateVisual(); } }
+    public bool Vertical { get => _vertical; set { if (_vertical == value) return; _vertical = value; if (_wrap) LayoutRows(Bounds.Width); InvalidateMeasure(); InvalidateVisual(); } }   // 上下布局里每条视觉行有整个宽度:列数要重算
     private Rect Band(int row, bool left)
     {
-        if (_vertical) return new Rect(0, (row * 2 + (left ? 0 : 1)) * RowHeight, Bounds.Width, RowHeight);
-        double half = Math.Max(80, Bounds.Width / 2);
-        return new Rect(left ? 0 : half, row * RowHeight, half, RowHeight);
+        double height = RowHeightOf(row), top = RowTopOf(row);
+        if (_vertical) return new Rect(0, top + (left ? 0 : height / 2), Bounds.Width, height / 2);
+        return new Rect(left ? 0 : HalfWidth, top, HalfWidth, height);
     }
     /// <summary>一个点落在哪一行、哪一侧。左侧是左半边(上下布局里是上面那一条)。
     /// 此前这里返回的是"在右半边",调用处却当"左侧"用:点左边的文字只是选中、进不了编辑,点右边打开的是左边那一格。</summary>
     private (int Row, bool Left)? BandAt(Point point)
     {
-        if (_vertical)
-        {
-            int slot = (int)(point.Y / RowHeight);
-            if (slot < 0 || slot / 2 >= _rows.Count) return null;
-            return (slot / 2, slot % 2 == 0);
-        }
-        int row = (int)(point.Y / RowHeight);
+        int row = RowAt(point.Y);
         if (row < 0 || row >= _rows.Count) return null;
-        return (row, point.X < Math.Max(80, Bounds.Width / 2));
+        if (_vertical) return (row, point.Y - RowTopOf(row) < RowHeightOf(row) / 2);
+        return (row, point.X < HalfWidth);
     }
-    public IReadOnlyList<AlignedRow> Rows { get => _rows; set { _rows = value; _selected.Clear(); _primary = _anchor = -1; _textAnchor = _textHead = null; ResetPointerState(); SetFind(_findQuery, _findIgnoreCase); InvalidateMeasure(); InvalidateVisual(); } }
+    public IReadOnlyList<AlignedRow> Rows { get => _rows; set { _rows = value; HiddenCell = null; if (_wrap) LayoutRows(Bounds.Width); _selected.Clear(); _primary = _anchor = -1; _textAnchor = _textHead = null; ResetPointerState(); SetFind(_findQuery, _findIgnoreCase); InvalidateMeasure(); InvalidateVisual(); } }
     /// <summary>一侧的文字变了而对齐不动:换成跟随后的行(见 RowFollow)。选中的行、书签、跨行选区按"还是同一行"跟过去;
     /// 与 Rows 的 set 不同 —— 那个是换了一份比较结果,选中自然作废。</summary>
     internal void FollowRows(FollowedRows followed)
@@ -91,6 +202,8 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
             foreach (var mark in marks) if (Move(mark.Key) is { } moved) _bookmarks[moved] = mark.Value;
         }
         _rows = rows;
+        if (HiddenCell is { } hidden && (uint)hidden.Row >= (uint)rows.Count) HiddenCell = null;   // 行集合换了:编辑框也会被收起
+        if (_wrap) LayoutRows(Bounds.Width);
         SetFind(_findQuery, _findIgnoreCase);
         InvalidateMeasure(); InvalidateVisual();
     }
@@ -121,16 +234,15 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
     public void EnsureVisible(int index)
     {
         if (Scroller is not { } scroller || index < 0 || index >= _rows.Count) return;
-        double bandStep = RowHeight * (_vertical ? 2 : 1);   // 上下布局中一行占两条 band(左上/右下)
-        double top = index * bandStep, bottom = top + bandStep;
-        if (top < scroller.Offset.Y) scroller.Offset = new(scroller.Offset.X, top);
-        else if (bottom > scroller.Offset.Y + scroller.Viewport.Height)
-            scroller.Offset = new(scroller.Offset.X, bottom - scroller.Viewport.Height);
+        double top = RowTopOf(index), bottom = top + RowHeightOf(index), viewBottom = scroller.Offset.Y + scroller.Viewport.Height;
+        // 折行时一行可以比一条高:整行都进来。比视口还高的行做不到,那就从它的开头看起(对齐到行尾的话,开头反而在上面看不见)。
+        if (top < scroller.Offset.Y || bottom - top > scroller.Viewport.Height) scroller.Offset = new(scroller.Offset.X, top);
+        else if (bottom > viewBottom) scroller.Offset = new(scroller.Offset.X, bottom - scroller.Viewport.Height);
     }
     public Rect CellRect(int index, bool left)
     {
         Rect band = Band(index, left);
-        return new Rect(band.X + NumberWidth, band.Y, band.Width - NumberWidth, RowHeight);
+        return new Rect(band.X + NumberWidth, band.Y, band.Width - NumberWidth, band.Height);
     }
     private void DrawBookmark(DrawingContext context, int index, int digit)
     {
@@ -233,6 +345,99 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
         }
     }
 
+    /// <summary>折行时的文字:按视觉行切片,只画落在视口里的那几条。词级高亮、查找匹配、语法着色都按切片裁开;
+    /// Tab 画成 4 个空格,和高亮的位置同一个算法。切片最长一条视觉行,所以超长行也不会让一次绘制排版整行。</summary>
+    private void DrawWrapped(DrawingContext context, TextCell cell, Rect band, int index, bool left)
+    {
+        if (HiddenCell is { } hidden && hidden.Row == index && hidden.Left == left) return;   // 单行编辑框正盖在它的第一条视觉行上:别的视觉行不画,免得文字重复
+        string text = cell.Text; int columns = _wrapColumns;
+        double charWidth = CharWidth, textX = band.X + NumberWidth;
+        int lines = LinesOf(cell);
+        int firstLine = Math.Clamp((int)Math.Floor((_viewTop - band.Y) / RowHeight), 0, Math.Max(0, lines - 1));
+        int lastLine = Math.Clamp((int)Math.Floor((_viewTop + _viewHeight - band.Y - 1) / RowHeight), firstLine, Math.Max(0, lines - 1));
+        var tokens = (left ? SyntaxLeft : SyntaxRight)?.Invoke(text);
+        _findInRow.TryGetValue(index, out var matches);
+        foreach (var (line, start, end) in Slices(text, columns))
+        {
+            if (line < firstLine) continue;
+            if (line > lastLine) break;
+            double y = band.Y + line * RowHeight;
+            void Fill(int from, int until, IBrush brush, bool outlined)
+            {
+                int a = Math.Max(from, start), b = Math.Min(until, end);
+                if (b <= a) return;
+                var rect = new Rect(textX + ColumnsIn(text, start, a) * charWidth, y + 2, ColumnsIn(text, a, b) * charWidth, RowHeight - 5);
+                context.FillRectangle(brush, rect, 2);
+                if (outlined) context.DrawRectangle(FindCurrentPen, rect.Deflate(0.75), 2);
+            }
+            foreach (var span in cell.Highlights) Fill(span.Start, span.Start + span.Length, Palette.Word, false);
+            if (matches is not null)
+                foreach (var match in matches)
+                {
+                    if (match.Left == left) Fill(match.Start, match.Start + match.Length, FindMatchBrush,
+                        _findCurrent >= 0 && _findMatches[_findCurrent] == (index, left, match.Start, match.Length));
+                }
+            double textY = y + (RowHeight - TextSize * 1.35) / 2;   // 与居中编辑器的文本基线对齐
+            void Piece(int from, int until, IBrush brush)
+            {
+                string piece = text[from..until];
+                if (piece.Contains('\t')) piece = piece.Replace("\t", "    ", StringComparison.Ordinal);
+                context.DrawText(new FormattedText(piece, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface, TextSize, brush),
+                    new Point(textX + ColumnsIn(text, start, from) * charWidth, textY));
+            }
+            if (tokens is { Count: > 0 })
+            {
+                int cursor = start;
+                foreach (var token in tokens)
+                {
+                    int from = Math.Max(token.Start, start), until = Math.Min(token.Start + token.Length, end);
+                    if (until <= from) continue;
+                    if (from > cursor) Piece(cursor, from, Palette.Ink);
+                    Piece(from, until, TokenBrush(token.Kind));
+                    cursor = Math.Max(cursor, until);
+                }
+                if (cursor < end) Piece(cursor, end, Palette.Ink);
+            }
+            else Piece(start, end, Palette.Ink);
+            if (line == lines - 1 && cell.Ending is "CRLF" or "CR")
+            {
+                var marker = new FormattedText(cell.Ending == "CRLF" ? "⏎CRLF" : "⏎CR", CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface, 10, Palette.Number);
+                context.DrawText(marker, new Point(band.Right - MarkerWidth + 4, y + 5));
+            }
+        }
+    }
+
+    /// <summary>折行时跨行文本选区在一行里的那一段:从 <paramref name="fromColumn"/> 列(字符下标)到 <paramref name="toColumn"/>,
+    /// 跨过几条视觉行就分段铺。</summary>
+    private void DrawWrappedSelection(DrawingContext context, int index, bool left, int fromColumn, int toColumn)
+    {
+        var cell = left ? _rows[index].Left : _rows[index].Right;
+        Rect band = Band(index, left);
+        double charWidth = CharWidth, textX = band.X + NumberWidth;
+        if (cell is null)
+        {
+            context.FillRectangle(Palette.TextSelection, new Rect(textX, band.Y + 1, Math.Max(2, band.Width - NumberWidth), band.Height - 2), 2);
+            return;
+        }
+        string text = cell.Text; int columns = _wrapColumns, lines = LinesOf(cell);
+        (int Line, int Column) At(int character)
+        {
+            character = Math.Clamp(character, 0, text.Length);
+            foreach (var (line, start, end) in Slices(text, columns))
+                if (character <= end) return (line, ColumnsIn(text, start, character));
+            return (lines - 1, columns);
+        }
+        var from = At(fromColumn); var to = At(toColumn);
+        foreach (var (line, start, end) in Slices(text, columns))
+        {
+            if (line < from.Line) continue;
+            if (line > to.Line) break;
+            double x0 = line == from.Line ? textX + from.Column * charWidth : textX;
+            double x1 = line == to.Line ? textX + to.Column * charWidth : textX + ColumnsIn(text, start, end) * charWidth;
+            if (x1 - x0 >= 0.5) context.FillRectangle(Palette.TextSelection, new Rect(x0, band.Y + line * RowHeight + 1, x1 - x0, RowHeight - 2), 2);
+        }
+    }
+
     /// <summary>选中当前行所在的整个差异块(所有同 HunkId 的行)。</summary>
     public void SelectHunk(AlignedRow row)
     {
@@ -254,7 +459,11 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
     public new ContextMenu? ContextMenu { get => _menu; set { _menu = value; base.ContextMenu = value; } }
     private ScrollViewer? _scroller;
 
-    protected override Size MeasureOverride(Size availableSize) => new(availableSize.Width, Math.Ceiling(_rows.Count * RowHeight * (_vertical ? 2 : 1)));
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (_wrap && availableSize.Width != _laidOutWidth) LayoutRows(availableSize.Width);   // 宽度变了,每条视觉行的列数才变
+        return new(availableSize.Width, Math.Ceiling(_wrap ? _tops[^1] : _rows.Count * Step));
+    }
     private ScrollViewer? Scroller
     {
         get
@@ -272,9 +481,10 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
         if (_rows.Count == 0) return;
         var scroller = Scroller;
         double top = scroller?.Offset.Y ?? 0;
-        double divisor = RowHeight * (_vertical ? 2 : 1);
-        int first = Math.Max(0, (int)(top / divisor) - 1);
-        int last = Math.Min(_rows.Count, (int)((top + (scroller?.Viewport.Height ?? Bounds.Height)) / divisor) + 2);
+        _viewTop = top; _viewHeight = scroller?.Viewport.Height ?? Bounds.Height;
+        double divisor = Step;
+        int first = Math.Max(0, RowAt(top) - 1);
+        int last = Math.Min(_rows.Count, RowAt(top + _viewHeight) + 2);
         for (int i = first; i < last; i++)
         {
             var row = _rows[i];
@@ -289,6 +499,7 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
             {
                 Rect band = Band(i, from.Left);
                 double textX = band.X + NumberWidth;
+                if (_wrap) { DrawWrappedSelection(context, i, from.Left, i == from.Row ? from.Column : 0, i == to.Row ? to.Column : int.MaxValue); continue; }
                 double x0 = i == from.Row ? textX + from.Column * CharWidth : textX;
                 double x1 = i == to.Row ? textX + to.Column * CharWidth : band.Right;
                 context.FillRectangle(Palette.TextSelection, new Rect(Math.Min(x0, x1), band.Y + 1, Math.Max(2, Math.Abs(x1 - x0)), RowHeight - 2), 2);
@@ -313,6 +524,7 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
         if (cell is null) return;
         var number = new FormattedText(cell.LineNumber.ToString(CultureInfo.InvariantCulture), CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface, 11, Palette.Number);
         context.DrawText(number, new Point(band.X + NumberWidth - 8 - number.Width, band.Y + 4));
+        if (_wrap) { DrawWrapped(context, cell, band, index, left); return; }
         // 性能关键:FormattedText 会对整行做排版,压缩文件的超长行(数万字符)会让每次重绘卡几秒。
         // 只对"视口内可见的前缀"排版与绘制,其余截断;词级高亮同样按可见前缀裁剪。
         double charWidth = CharWidth;
@@ -413,8 +625,7 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
         base.OnPointerMoved(e);
         if (_dragging)
         {
-            int slot = (int)(e.GetPosition(this).Y / RowHeight);
-            int index = Math.Clamp(_vertical ? slot / 2 : slot, 0, _rows.Count - 1);
+            int index = Math.Clamp(RowAt(e.GetPosition(this).Y), 0, _rows.Count - 1);
             if (index != _primary)
             {
                 _selected.Clear();
@@ -464,10 +675,15 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
     private (int Row, int Column, bool Left) LocationAt(Point point, int row, bool left)
     {
         var cell = left ? _rows[row].Left : _rows[row].Right;
-        int length = cell?.Text.Length ?? 0;
+        string text = cell?.Text ?? "";
         double textX = Band(row, left).X + NumberWidth;
-        int column = Math.Clamp((int)((point.X - textX) / CharWidth), 0, length);
-        return (row, column, left);
+        if (!_wrap)
+        {
+            int column = Math.Clamp((int)((point.X - textX) / CharWidth), 0, text.Length);
+            return (row, column, left);
+        }
+        int visual = Math.Clamp((int)((point.Y - Band(row, left).Y) / RowHeight), 0, LinesOf(cell) - 1);
+        return (row, CharacterAt(text, _wrapColumns, visual, Math.Max(0, (int)((point.X - textX) / CharWidth))), left);
     }
     /// <summary>当前跨行文本选区(单侧);无选区返回空串。</summary>
     public string SelectedText()

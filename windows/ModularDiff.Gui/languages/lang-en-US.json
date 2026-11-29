@@ -258,6 +258,7 @@
     "md_tab_folder": "Folder Compare",
     "md_tip_algo": "Diff algorithm plugin",
     "md_tip_auto": "Auto-realign: formatting actions realign immediately; off = press ⟳ manually (typing never auto-realigns)",
+    "md_tip_wrap": "Wrap long lines: on, a long line folds at the width of the view (⌥Z switches); off, it is cut at the width of the view",
     "md_tip_case": "Ignore case differences (invariant culture)",
     "md_tip_compare": "Compare left/right paths",
     "md_tip_copyall_l2r": "All blocks: copy left → right (one plan, applied bottom-up)",

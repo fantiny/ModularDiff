@@ -1,0 +1,396 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using ModularDiff.Contracts;
+using ModularDiff.Core;
+using ModularDiff.Desktop;
+
+/// <summary>自动换行 —— WPF 版有(Alt+Z,WrapLines),macOS 版此前长行只能截断。同一套算法:过长的行按字符列折成几条视觉行
+/// (Tab 占 4 列、宽字符占 2 列),一行的高度取两侧的较大值,所以两边保持对齐。关着的时候布局必须与原先逐像素一致。</summary>
+internal static class WrapTests
+{
+    private static void Pump(Window window, int milliseconds = 150)
+    {
+        var end = DateTime.UtcNow.AddMilliseconds(milliseconds);
+        while (DateTime.UtcNow < end) { Dispatcher.UIThread.RunJobs(); window.UpdateLayout(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Thread.Sleep(10); }
+    }
+
+    private static void Press(Window window, PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        HeadlessWindowExtensions.KeyPressQwerty(window, key, modifiers);
+        HeadlessWindowExtensions.KeyReleaseQwerty(window, key, modifiers);
+        Pump(window, 200);
+    }
+
+    /// <summary>Like a real click: the press, a moment (the view takes the focus), then the release at the same place.</summary>
+    private static void Click(MainWindow window, Point point)
+    {
+        HeadlessWindowExtensions.MouseDown(window, point, MouseButton.Left);
+        Pump(window, 60);
+        HeadlessWindowExtensions.MouseUp(window, point, MouseButton.Left);
+        Pump(window, 150);
+    }
+
+    private static bool TextRowsShown(MainWindow w) => w.GetVisualDescendants().OfType<AlignedRowsView>().Any(v => v.RowCount > 0);
+
+    private static MainWindow Open(string plugins, string left, string right, Action<bool, string> check, string[]? extra = null, string what = "file compare")
+    {
+        string[] arguments = ["--plugins", plugins, "--left", left, "--right", right, "--auto-compare", .. extra ?? []];
+        var window = new MainWindow(arguments);
+        window.Show();
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (!TextRowsShown(window) && DateTime.UtcNow < deadline) Pump(window, 20);
+        check(TextRowsShown(window), $"{what}: the window did not get ready (status: {window.StatusText})");
+        Pump(window, 150);
+        return window;
+    }
+
+    private static AlignedRowsView View(MainWindow window) => window.GetVisualDescendants().OfType<AlignedRowsView>().Single();
+    private static ScrollViewer Scroller(AlignedRowsView view) => view.GetVisualAncestors().OfType<ScrollViewer>().First();
+    private static string X(int count, char c = 'x') => new(c, count);
+    private static int Ceil(int a, int b) => (a + b - 1) / b;
+
+    /// <summary>One pixel of the rendered window, as red, green, blue, alpha.</summary>
+    private static (byte R, byte G, byte B, byte A) Pixel(Window window, Point point)
+    {
+        using var frame = window.CaptureRenderedFrame();
+        Check(frame is not null && frame.Format == PixelFormat.Rgba8888, $"a rendered frame in RGBA is expected (got {frame?.Format})");
+        var buffer = new byte[4];
+        var pinned = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+        try { frame!.CopyPixels(new PixelRect((int)Math.Round(point.X), (int)Math.Round(point.Y), 1, 1), pinned.AddrOfPinnedObject(), 4, 4); }
+        finally { pinned.Free(); }
+        return (buffer[0], buffer[1], buffer[2], buffer[3]);
+    }
+    private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
+    private static Point InWindow(AlignedRowsView view, Window window, double x, double y) => view.TranslatePoint(new Point(x, y), window)!.Value;
+    private static bool IsInk((byte R, byte G, byte B, byte A) pixel) => pixel.R < 140 && pixel.G < 140 && pixel.B < 170;   // the dark text colour, not any row tint
+
+    /// <summary>Edits a cell inline and closes the editor with Enter.</summary>
+    private static void EditCell(MainWindow window, int row, bool left, string text, Action<bool, string> check)
+    {
+        window.UpdateLayout(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); window.UpdateLayout();
+        window.BeginEditRow(row, left);
+        var editor = window.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(t => t.Name == "CellEditor" && t.IsVisible);
+        check(editor is not null, "inline cell editor realized");
+        editor!.Text = text; Dispatcher.UIThread.RunJobs(); Pump(window, 150);
+        HeadlessWindowExtensions.KeyPressQwerty(window, PhysicalKey.Enter, RawInputModifiers.None);
+        HeadlessWindowExtensions.KeyReleaseQwerty(window, PhysicalKey.Enter, RawInputModifiers.None);
+        Pump(window, 150);
+    }
+
+    private static Avalonia.Controls.Primitives.ToggleButton WrapButton(MainWindow window) => window.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(b => Avalonia.Automation.AutomationProperties.GetAutomationId(b) == "md_tip_wrap");
+
+    public static void Run(string pluginsPath, PluginCatalog plugins, Action<bool, string> check)
+    {
+        check(Dispatcher.UIThread.CheckAccess() && SynchronizationContext.Current is not null, "wrap tests create windows: they need the UI thread and its synchronization context");
+
+        // ───────── 算术 ─────────
+        check(AlignedRowsView.VisualLines("", 64) == 1 && AlignedRowsView.VisualLines(X(64), 64) == 1 && AlignedRowsView.VisualLines(X(65), 64) == 2
+            && AlignedRowsView.VisualLines(X(128), 64) == 2 && AlignedRowsView.VisualLines(X(129), 64) == 3,
+            "a visual line holds so many columns; what does not fit goes on to the next");
+        check(AlignedRowsView.VisualLines("a\tb", 5) == 2 && AlignedRowsView.VisualLines("a\tb", 6) == 1, "a tab takes four columns");
+        check(AlignedRowsView.VisualLines("中文", 3) == 2 && AlignedRowsView.VisualLines("中文", 4) == 1 && AlignedRowsView.VisualLines("a中", 2) == 2,
+            "a wide character takes two columns, and moves whole to the next line when one column is left");
+        check(AlignedRowsView.VisualLines("🙂a", 2) == 2 && AlignedRowsView.VisualLines("🙂", 2) == 1, "an emoji takes two columns, not four");
+        // 切片与定位:Tab 占 4 列;放不下的字符整段挪到下一条视觉行
+        check(AlignedRowsView.Slices("a\tbcdef", 5).SequenceEqual([(0, 0, 2), (1, 2, 7)]) && AlignedRowsView.Slices("", 5).SequenceEqual([(0, 0, 0)])
+            && AlignedRowsView.Slices("中文", 3).SequenceEqual([(0, 0, 1), (1, 1, 2)]),
+            $"where each visual line begins and ends in the text ({string.Join(" ; ", AlignedRowsView.Slices("a\tbcdef", 5))})");
+        check(AlignedRowsView.ColumnsIn("a\tb", 0, 2) == 5 && AlignedRowsView.ColumnsIn("中文", 0, 2) == 4 && AlignedRowsView.ColumnsIn("ab", 1, 2) == 1, "how many columns a stretch of text takes");
+        check(AlignedRowsView.CharacterAt("a\tbcdef", 5, 1, 3) == 5 && AlignedRowsView.CharacterAt("a\tbcdef", 5, 0, 4) == 2 && AlignedRowsView.CharacterAt("a\tbcdef", 5, 0, 0) == 0
+            && AlignedRowsView.CharacterAt("a\tbcdef", 5, 1, 99) == 7 && AlignedRowsView.CharacterAt("中文", 2, 1, 0) == 1,
+            "the character at a column of a visual line: inside the tab is the end of that line, past the end is the end");
+
+        string root = Path.Combine(Path.GetTempPath(), "ModularDiff-wrap-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string left = Path.Combine(root, "L.txt"), right = Path.Combine(root, "R.txt");
+        string longLine = X(150), longer = X(300, 'y');
+        File.WriteAllText(left, $"one\n{longLine}\n{longer}\nfour\n"); File.WriteAllText(right, $"one\n{longLine}\nthree\nfour\n");
+        string bigLeft = Path.Combine(root, "big-L.txt"), bigRight = Path.Combine(root, "big-R.txt");
+        try
+        {
+            var pair = Open(pluginsPath, left, right, check);
+            var view = View(pair);
+            // 这份对齐把左右都不同的行拆成"删除一行、插入一行":one | X150 | (右侧 three) | (左侧 Y300) | four
+            check(view.RowCount == 5 && View(pair).Rows[1].Left?.Text == longLine && View(pair).Rows[1].Right?.Text == longLine
+                && View(pair).Rows[2].Right?.Text == "three" && View(pair).Rows[2].Left is null && View(pair).Rows[3].Left?.Text == longer && View(pair).Rows[3].Right is null,
+                $"the sample aligns as five rows ({view.RowCount} rows)");
+            int columns = AlignedRowsView.ColumnsThatFit(Math.Max(80, view.Bounds.Width / 2));
+            check(columns == (int)((Math.Max(80, view.Bounds.Width / 2) - 100) / view.CharacterWidth) && columns >= 40,
+                $"the columns a visual line holds follow from the width of a side, the number column and the ending marker taken off ({columns})");
+            check(AlignedRowsView.ColumnsThatFit(100 + 40 * view.CharacterWidth) == 40 && AlignedRowsView.ColumnsThatFit(150) == 10, "… forty where forty fit, and ten at the very least");
+
+            // ───────── 关着(默认):与原先一致 ─────────
+            check(!view.Wrap && view.WrapColumns == -1 && WrapButton(pair).IsChecked != true, "wrapping is off until it is asked for");
+            check(Enumerable.Range(0, 5).All(i => view.RowHeightOf(i) == 22 && view.RowTopOf(i) == i * 22) && view.CellRect(1, true).Height == 22 && view.Measured().Height == 110,
+                "off: every row is one line high, stacked as before");
+            double viewWidth = view.Bounds.Width;
+
+            // ───────── 开着:长行变高,两侧一样高 ─────────
+            // 键盘焦点要先在本窗口里:无头环境关掉窗口后不清焦点,按键会送到已关窗口里最后聚焦的那个输入框。
+            view.Focus(); Pump(pair, 50);
+            Press(pair, PhysicalKey.Z, RawInputModifiers.Alt);
+            check(view.Wrap && WrapButton(pair).IsChecked == true, "⌥Z turns wrapping on, and the toolbar button shows it");
+            int c = view.WrapColumns;
+            check(c == columns, $"the view wraps at {columns} columns (does {c})");
+            int[] lines = [1, Ceil(150, c), 1, Ceil(300, c), 1];
+            double[] tops = [0, lines[0] * 22, (lines[0] + lines[1]) * 22, (lines[0] + lines[1] + lines[2]) * 22, (lines[0] + lines[1] + lines[2] + lines[3]) * 22];
+            check(Enumerable.Range(0, 5).All(i => view.RowHeightOf(i) == lines[i] * 22),
+                $"a long line is as high as its visual lines ({string.Join(",", Enumerable.Range(0, 5).Select(i => view.RowHeightOf(i)))}; {string.Join(",", lines)} lines expected)");
+            check(Enumerable.Range(0, 5).All(i => view.RowTopOf(i) == tops[i]) && view.Measured().Height == tops[4] + 22,
+                $"the rows are stacked by their heights ({string.Join(",", Enumerable.Range(0, 5).Select(i => view.RowTopOf(i)))})");
+
+            // 像素:长行的第二条视觉行上有字;最后一条上字到头之后是空的
+            double glyphX = 46 + view.CharacterWidth * 5.5;   // past the number column (46 wide), in the middle of the sixth character
+            Pump(pair, 150);
+            check(IsInk(Pixel(pair, InWindow(view, pair, glyphX, tops[1] + 11))) && IsInk(Pixel(pair, InWindow(view, pair, glyphX, tops[1] + 22 + 11))),
+                "on: the long line's text shows on its first visual line and on its second");
+            int lastLine = lines[1] - 1, onLast = 150 - lastLine * c;   // characters shown on the last visual line
+            check(IsInk(Pixel(pair, InWindow(view, pair, glyphX, tops[1] + lastLine * 22 + 11)))
+                && !IsInk(Pixel(pair, InWindow(view, pair, 46 + (onLast + 5) * view.CharacterWidth, tops[1] + lastLine * 22 + 11))),
+                $"the last visual line has text up to where the line ends ({onLast} characters) and nothing after");
+
+            // 编辑框随行变高,里面的文字也折行
+            pair.UpdateLayout(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); pair.UpdateLayout();
+            pair.BeginEditRow(1, true);
+            var editor = pair.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "CellEditor" && t.IsVisible);
+            Pump(pair, 150);
+            check(editor.Bounds.Height == lines[1] * 22 && editor.TextWrapping == TextWrapping.Wrap && editor.Bounds.Width == view.CellRect(1, true).Width,
+                $"the cell editor is as high as its row and wraps its text (height {editor.Bounds.Height}, {editor.TextWrapping})");
+            HeadlessWindowExtensions.KeyPressQwerty(pair, PhysicalKey.Escape, RawInputModifiers.None); HeadlessWindowExtensions.KeyReleaseQwerty(pair, PhysicalKey.Escape, RawInputModifiers.None); Pump(pair, 100);
+
+            // 两侧不一样长的一行(右侧就地改短):两侧同高 —— 取较高的那一侧
+            EditCell(pair, 1, false, X(70), check);
+            Pump(pair, 150);
+            check(view.RowHeightOf(1) == lines[1] * 22 && view.CellRect(1, true).Height == view.CellRect(1, false).Height && view.CellRect(1, true).Y == view.CellRect(1, false).Y,
+                $"both sides of a row are as high as the taller one, so they stay aligned (left {view.CellRect(1, true).Height}, right {view.CellRect(1, false).Height}; {lines[1]} lines expected)");
+
+            // 命中:长行第三条视觉行上的点击落在那一行(不折行时这个纵坐标已经在好几行之外)
+            Point deep = InWindow(view, pair, glyphX, tops[3] + 2 * 22 + 11);
+            Click(pair, deep);
+            var deepEditor = pair.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(t => t.Name == "CellEditor" && t.IsVisible);
+            check(view.PrimarySelected == 3 && deepEditor is not null && deepEditor.Text == longer, "a click on a lower visual line of a long line lands on that line's row and opens it for editing");
+            HeadlessWindowExtensions.KeyPressQwerty(pair, PhysicalKey.Escape, RawInputModifiers.None); HeadlessWindowExtensions.KeyReleaseQwerty(pair, PhysicalKey.Escape, RawInputModifiers.None); Pump(pair, 100);
+
+            // 跨视觉行的拖选:从第一条视觉行的第 60 列拖到第二条的第 5 列
+            // 落点取在列的内部:正好压在两列的边界上,浮点误差会把它算到隔壁一列
+            HeadlessWindowExtensions.MouseDown(pair, InWindow(view, pair, 46 + (60 + 0.3) * view.CharacterWidth, tops[1] + 11), MouseButton.Left); Pump(pair, 30);
+            HeadlessWindowExtensions.MouseMove(pair, InWindow(view, pair, 46 + (5 + 0.3) * view.CharacterWidth, tops[1] + 22 + 11), RawInputModifiers.LeftMouseButton); Pump(pair, 30);
+            HeadlessWindowExtensions.MouseUp(pair, InWindow(view, pair, 46 + (5 + 0.3) * view.CharacterWidth, tops[1] + 22 + 11), MouseButton.Left); Pump(pair, 150);
+            check(view.TextSelectionRange == (1, 1, true) && view.SelectedText() == X(9),
+                $"dragging from one visual line of a row to the next selects the text between, in that one row (range {view.TextSelectionRange}, '{view.SelectedText()}')");
+            // 选区铺在第一条视觉行的末尾和第二条的开头,中间没有
+            // 选区是半透明的蓝,和底色混在一起(白、或者差异行的浅黄):看蓝比红高出多少,不比纯色值
+            bool IsSelection((byte R, byte G, byte B, byte A) pixel) => pixel.B - pixel.R > 60;
+            view.SetTextSelection(1, 60, 1, 69, true); Pump(pair, 100);
+            check(IsSelection(Pixel(pair, InWindow(view, pair, 46 + 62 * view.CharacterWidth, tops[1] + 3))) && IsSelection(Pixel(pair, InWindow(view, pair, 46 + 2 * view.CharacterWidth, tops[1] + 22 + 3)))
+                && !IsSelection(Pixel(pair, InWindow(view, pair, 46 + 30 * view.CharacterWidth, tops[1] + 22 + 3))) && !IsSelection(Pixel(pair, InWindow(view, pair, 46 + 30 * view.CharacterWidth, tops[1] + 3))),
+                "a selection that crosses from one visual line to the next is painted on both, where it is");
+            view.ClearTextSelection();
+
+            // 查找匹配跨过视觉行的边界:底色和当前匹配的描边分两段画,各在各自那条视觉行上
+            string straddle = Path.Combine(root, "straddle-L.txt"), straddleRight = Path.Combine(root, "straddle-R.txt");
+            string straddling = X(c - 2, 'p') + "TARGET" + X(80, 'q');
+            File.WriteAllText(straddle, $"head\n{straddling}\n"); File.WriteAllText(straddleRight, $"head\n{straddling}\n");
+            var found = Open(pluginsPath, straddle, straddleRight, check, ["--wrap"], "file compare with a match across visual lines");
+            var foundView = View(found);
+            foundView.Focus(); Pump(found, 50);
+            found.FindText = "TARGET"; Pump(found, 150);
+            double rowTop = foundView.RowTopOf(1), rowHeight = foundView.RowHeightOf(1);
+            // 取样点在当前匹配的上描边上:橙色描边压着琥珀底色。判据只看"暖"和"蓝分量低",不比对纯色值。
+            bool Amber((byte R, byte G, byte B, byte A) pixel) => pixel.B < 120 && pixel.R - pixel.B > 100;
+            bool Orange((byte R, byte G, byte B, byte A) pixel) => pixel.R >= 160 && pixel.B < 60;
+            var onFirst = Pixel(found, InWindow(foundView, found, 46 + (c - 1) * foundView.CharacterWidth, rowTop + 3));
+            var onSecond = Pixel(found, InWindow(foundView, found, 46 + 2 * foundView.CharacterWidth, rowTop + 22 + 3));
+            var beside = Pixel(found, InWindow(foundView, found, 46 + 10 * foundView.CharacterWidth, rowTop + 3));
+            var outlineFirst = Pixel(found, InWindow(foundView, found, 46 + (c - 2) * foundView.CharacterWidth + 0.5, rowTop + 12));
+            var outlineSecond = Pixel(found, InWindow(foundView, found, 46 + 0.5, rowTop + 22 + 12));
+            check(foundView.RowCount == 2 && rowHeight == Ceil(c + 84, c) * 22 && found.FindState.Count == 2 && found.FindMatch == (1, true, c - 2, 6) && foundView.WrapColumns == c,
+                $"the sample as expected (rows {foundView.RowCount}, row height {rowHeight}, columns {foundView.WrapColumns} vs {c}, match {found.FindMatch})");
+            check(Amber(onFirst) && Amber(onSecond) && !Amber(beside),
+                $"a match that crosses from one visual line to the next is painted on both ({onFirst}; {onSecond}; beside it {beside})");
+            // 当前匹配的描边:第一段在它自己的左边缘,第二段在这条视觉行的开头
+            check(Orange(outlineFirst) && Orange(outlineSecond), $"the outline follows the match onto the next visual line ({outlineFirst}; {outlineSecond})");
+            found.Close();
+
+            // 折行的绘制里 Tab 占 4 列(画成 4 个空格),和高亮的位置同一个算法
+            string tabLeft = Path.Combine(root, "tab-L.txt"), tabRight = Path.Combine(root, "tab-R.txt");
+            File.WriteAllText(tabLeft, "head\n\txxxxxxxx\n"); File.WriteAllText(tabRight, "head\n\txxxxxxxx\n");
+            var tabbed = Open(pluginsPath, tabLeft, tabRight, check, ["--wrap"], "file compare with a tab");
+            var tabbedView = View(tabbed);
+            double tabTop = tabbedView.RowTopOf(1);
+            check(!IsInk(Pixel(tabbed, InWindow(tabbedView, tabbed, 46 + 1.5 * tabbedView.CharacterWidth, tabTop + 11))) && IsInk(Pixel(tabbed, InWindow(tabbedView, tabbed, 46 + 4.5 * tabbedView.CharacterWidth, tabTop + 11)))
+                && IsInk(Pixel(tabbed, InWindow(tabbedView, tabbed, 46 + 5.5 * tabbedView.CharacterWidth, tabTop + 11))),
+                "on: a tab takes four columns, so what follows it starts in the fifth");
+            tabbed.Close();
+
+            // 语法着色:落在第二条视觉行上的关键字仍然是关键字的颜色。
+            // (引擎的规则正则在进程里第一次执行时要现编译,会超过它自己的匹配超时:一种语言的首帧可能不着色,下一次重绘才有。
+            //  那是共享引擎的事,不在这里管 —— 所以先让它重绘一次再取样。)
+            string syntaxLeft = Path.Combine(root, "syntax-L.cs"), syntaxRight = Path.Combine(root, "syntax-R.cs");
+            string syntaxLine = "int first;" + new string(' ', c - 10 + 4) + "class Second {}";   // "class" begins in column c + 4
+            File.WriteAllText(syntaxLeft, syntaxLine + "\n"); File.WriteAllText(syntaxRight, syntaxLine + "\n");
+            var folded = Open(pluginsPath, syntaxLeft, syntaxRight, check, ["--wrap"], "code, wrapped");
+            var foldedView = View(folded);
+            foldedView.InvalidateVisual(); Pump(folded, 200);
+            var keywordLater = Pixel(folded, InWindow(foldedView, folded, 46 + 5.5 * foldedView.CharacterWidth, 22 + 11));   // the 'l' of class
+            var keywordNow = Pixel(folded, InWindow(foldedView, folded, 46 + 0.5 * foldedView.CharacterWidth, 11));          // the 'i' of int
+            var plainInk = Pixel(folded, InWindow(foldedView, folded, 46 + 4.5 * foldedView.CharacterWidth, 11));            // the 'f' of first: a stem, in ink
+            check(foldedView.RowHeightOf(0) == 2 * 22 && keywordLater.B - keywordLater.R > 40 && keywordNow.B - keywordNow.R > 40 && IsInk(plainInk) && !IsInk(keywordNow),
+                $"keywords keep their colour on a visual line after the first (int {keywordNow}, class {keywordLater}, plain ink {plainInk})");
+            folded.Close();
+
+            // 词级高亮跨过视觉行的边界:两段各铺各的
+            string wordLeft = Path.Combine(root, "word-L.txt"), wordRight = Path.Combine(root, "word-R.txt");
+            // The changed word straddles the boundary between two visual lines (it begins two columns before it); words are set off by spaces,
+            // or the word-level diff would see the whole line as one word.
+            File.WriteAllText(wordLeft, X(c - 3, 'p') + " LEFT " + X(70, 'q') + "\n"); File.WriteAllText(wordRight, X(c - 3, 'p') + " RITE " + X(70, 'q') + "\n");
+            var worded = Open(pluginsPath, wordLeft, wordRight, check, ["--wrap"], "file compare with a changed word across visual lines");
+            var wordedView = View(worded);
+            double wordTop = wordedView.RowTopOf(0);
+            // 取样在每条视觉行的上部(高亮矩形之内、字形之上)。高亮是不透明的浅桃色,行的底色是浅黄:看绿色分量。
+            var wordFirst = Pixel(worded, InWindow(wordedView, worded, 46 + (c - 1.5) * wordedView.CharacterWidth, wordTop + 3));
+            var wordSecond = Pixel(worded, InWindow(wordedView, worded, 46 + 1.5 * wordedView.CharacterWidth, wordTop + 22 + 3));
+            var wordBeside = Pixel(worded, InWindow(wordedView, worded, 46 + 30 * wordedView.CharacterWidth, wordTop + 22 + 3));
+            bool Word((byte R, byte G, byte B, byte A) pixel) => pixel.R >= 248 && pixel.G < 230;
+            check(wordedView.RowHeightOf(0) >= 2 * 22 && Word(wordFirst) && Word(wordSecond) && !Word(wordBeside),
+                $"a changed word that crosses from one visual line to the next is highlighted on both ({wordFirst}; {wordSecond}; beside it {wordBeside})");
+            worded.Close();
+
+            // 滚动:选中最下面那一行时整行都在视口里
+            string tallLeft = Path.Combine(root, "tall-L.txt"), tallRight = Path.Combine(root, "tall-R.txt");
+            File.WriteAllText(tallLeft, string.Join("", Enumerable.Range(0, 60).Select(i => $"line {i}\n")) + X(900) + "\n");
+            File.WriteAllText(tallRight, string.Join("", Enumerable.Range(0, 60).Select(i => $"line {i}\n")) + X(900) + "\nend\n");
+            var tall = Open(pluginsPath, tallLeft, tallRight, check, what: "tall file");
+            var tallView = View(tall);
+            tallView.Focus(); Pump(tall, 50);
+            Press(tall, PhysicalKey.Z, RawInputModifiers.Alt);
+            int tallColumns = tallView.WrapColumns;
+            int tallRow = Array.FindIndex(tallView.Rows.ToArray(), row => row.Left?.Text.Length == 900);
+            double tallTop = tallView.RowTopOf(tallRow), tallHeight = tallView.RowHeightOf(tallRow);
+            check(tallHeight == Ceil(900, tallColumns) * 22, $"the very long line is as high as it takes ({tallHeight} px at {tallColumns} columns)");
+            ScrollViewer scroller = Scroller(tallView);
+            check(scroller.Offset.Y + scroller.Viewport.Height < tallTop + tallHeight, "… taller than the viewport shows at first");
+            tallView.SelectRows([tallView.Rows[tallRow]]); tallView.EnsureVisible(tallRow); Pump(tall, 150);
+            check(scroller.Offset.Y <= tallTop + 0.5 && scroller.Offset.Y + scroller.Viewport.Height >= tallTop + tallHeight - 0.5,
+                $"selecting it brings the whole of it into view (offset {scroller.Offset.Y}, bottom {scroller.Offset.Y + scroller.Viewport.Height}, row {tallTop}–{tallTop + tallHeight})");
+            tall.Close();
+
+            // 性能门:十万字符的一行折行之后,渲染和进出编辑仍是毫秒级
+            string hugeLeft = Path.Combine(root, "huge-L.txt"), hugeRight = Path.Combine(root, "huge-R.txt");
+            File.WriteAllText(hugeLeft, string.Join("", Enumerable.Range(0, 200).Select(i => $"row {i}\n")) + X(100_000) + "\n");
+            File.WriteAllText(hugeRight, string.Join("", Enumerable.Range(0, 200).Select(i => $"row {i}\n")) + X(100_000) + "\nend\n");
+            var huge = Open(pluginsPath, hugeLeft, hugeRight, check, what: "huge line");
+            var hugeView = View(huge);
+            hugeView.Focus(); Pump(huge, 50);
+            Press(huge, PhysicalKey.Z, RawInputModifiers.Alt);
+            var clock = new Stopwatch();
+            int hugeRow = Array.FindIndex(hugeView.Rows.ToArray(), row => row.Left?.Text.Length == 100_000);
+            check(hugeRow >= 0 && hugeView.RowHeightOf(hugeRow) == Ceil(100_000, hugeView.WrapColumns) * 22, "the hundred-thousand-character line is laid out by its length");
+            // 超长行:编辑框退回单行(文本框给一条很长的折行文本排版是超线性的),编辑期间视图不画这一格的折行文字
+            huge.UpdateLayout(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); huge.UpdateLayout();
+            hugeView.EnsureVisible(hugeRow);
+            Pump(huge, 150);   // 它在两百行之后:先滚进视口,取样点才落在窗口里
+            huge.BeginEditRow(hugeRow, true);
+            var hugeEditor = huge.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "CellEditor" && t.IsVisible);
+            Pump(huge, 100);
+            check(hugeEditor.Bounds.Height == 22 && hugeEditor.TextWrapping == TextWrapping.NoWrap && hugeView.HiddenCell == (hugeRow, true),
+                $"a very long line is edited in a single-line box (height {hugeEditor.Bounds.Height}, {hugeEditor.TextWrapping})");
+            // 文本框里面有自己的内衬,字形的准确位置不好算:沿一小段横线扫,有墨就算有字
+            bool InkAlong(double y) => Enumerable.Range(0, 60).Any(step => IsInk(Pixel(huge, InWindow(hugeView, huge, 48 + step, y))));
+            check(InkAlong(hugeView.RowTopOf(hugeRow) + 11) && !InkAlong(hugeView.RowTopOf(hugeRow) + 22 + 11),
+                "while it is being edited the first visual line shows the box's text and the ones below it show none");
+            HeadlessWindowExtensions.KeyPressQwerty(huge, PhysicalKey.Enter, RawInputModifiers.None); HeadlessWindowExtensions.KeyReleaseQwerty(huge, PhysicalKey.Enter, RawInputModifiers.None); Pump(huge, 150);
+            check(hugeView.HiddenCell is null && InkAlong(hugeView.RowTopOf(hugeRow) + 22 + 11), "closed, the box lets the wrapped text show again");
+            check(Math.Abs(Scroller(hugeView).Offset.Y - hugeView.RowTopOf(hugeRow)) < 0.5, $"a line taller than the view is shown from its beginning (offset {Scroller(hugeView).Offset.Y}, top {hugeView.RowTopOf(hugeRow)})");
+            // 只量产品做的事(进编辑、改文字、重绘、收起),不含测试自己的等待
+            var box = huge.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "CellEditor");
+            clock.Restart();
+            for (int round = 0; round < 5; round++)
+            {
+                huge.BeginEditRow(hugeRow, true);
+                box.Text = X(100_000, round % 2 == 0 ? 'z' : 'x');                       // an edit: the row follows, the view lays out and draws again
+                Dispatcher.UIThread.RunJobs(); huge.UpdateLayout(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs();
+                HeadlessWindowExtensions.KeyPressQwerty(huge, PhysicalKey.Enter, RawInputModifiers.None);   // close, as the user does
+                HeadlessWindowExtensions.KeyReleaseQwerty(huge, PhysicalKey.Enter, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs(); huge.UpdateLayout(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs();
+            }
+            for (int tick = 0; tick < 20; tick++) { huge.UpdateLayout(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+            clock.Stop();
+            check(clock.ElapsedMilliseconds < 1500, $"with wrapping on, a hundred-thousand-character line costs no seconds: {clock.ElapsedMilliseconds} ms for five edits and thirty frames");
+            huge.Close();
+
+            // ───────── 关回去:一切照旧 ─────────
+            view.Focus(); Pump(pair, 50);
+            Press(pair, PhysicalKey.Z, RawInputModifiers.Alt);
+            Pump(pair, 150);
+            check(!view.Wrap && view.WrapColumns == -1 && WrapButton(pair).IsChecked != true && Enumerable.Range(0, 5).All(i => view.RowHeightOf(i) == 22 && view.RowTopOf(i) == i * 22),
+                "⌥Z again turns it off, and every row is one line high again");
+            check(view.CellRect(1, true).Height == 22 && view.Measured().Height == 110, "… and the cell is one line high, as before");
+
+            // 不折行时的就地编辑框与单元格矩形完全重合(此前主题给文本框的最小高度是 32:编辑框比一行高,压到下一行的上沿)
+            pair.UpdateLayout(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); pair.UpdateLayout();
+            pair.BeginEditRow(1, false);
+            var plain = pair.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "CellEditor" && t.IsVisible);
+            Pump(pair, 150);
+            Rect plainCell = view.CellRect(1, false), plainBox = plain.Bounds;
+            var plainOrigin = plain.TranslatePoint(new Point(0, 0), view)!.Value;
+            check(plainBox.Height == 22 && plainBox.Width == plainCell.Width && plain.TextWrapping == TextWrapping.NoWrap
+                && Math.Abs(plainOrigin.X - plainCell.X) < 0.01 && Math.Abs(plainOrigin.Y - plainCell.Y) < 0.01,
+                $"off: the cell editor lies exactly on its cell (box {plainOrigin.X},{plainOrigin.Y} {plainBox.Width}x{plainBox.Height}; cell {plainCell})");
+            HeadlessWindowExtensions.KeyPressQwerty(pair, PhysicalKey.Escape, RawInputModifiers.None); HeadlessWindowExtensions.KeyReleaseQwerty(pair, PhysicalKey.Escape, RawInputModifiers.None); Pump(pair, 100);
+
+            // ───────── 窗口变宽、上下布局、参数、按钮 ─────────
+            WrapButton(pair).IsChecked = true; Pump(pair, 150);
+            check(view.Wrap, "the toolbar button turns wrapping on");
+            int before = view.WrapColumns;
+            pair.Width = 1700; Pump(pair, 300);
+            check(view.WrapColumns > before && view.RowHeightOf(1) == Ceil(150, view.WrapColumns) * 22 && view.Bounds.Width > viewWidth,
+                $"a wider window holds more columns and the rows are laid out again ({before} → {view.WrapColumns}; the long line {view.RowHeightOf(1) / 22} lines)");
+            view.Vertical = true; Pump(pair, 150);
+            int wideColumns = view.WrapColumns;
+            check(wideColumns > before * 2 - 2 && view.CellRect(1, false).Y == view.CellRect(1, true).Y + view.RowHeightOf(1) / 2 && view.CellRect(1, true).Height == Ceil(150, wideColumns) * 22
+                && view.RowHeightOf(1) == 2 * Ceil(150, wideColumns) * 22 && view.RowTopOf(2) == view.RowTopOf(1) + 2 * Ceil(150, wideColumns) * 22,
+                $"over-under: each side has the whole width and its own band of the row's height ({view.CellRect(1, true).Height}, then {view.CellRect(1, false).Y - view.CellRect(1, true).Y} below)");
+            Click(pair, InWindow(view, pair, glyphX, view.RowTopOf(2) + view.RowHeightOf(2) / 2 + 11));
+            check(view.PrimarySelected == 2, "over-under, a click on the lower band selects the row");
+            Press(pair, PhysicalKey.Escape, RawInputModifiers.None);
+            view.Vertical = false; Pump(pair, 100);
+            pair.Close();
+
+            var argument = Open(pluginsPath, left, right, check, ["--wrap"], "file compare with --wrap");
+            var argumentView = View(argument);
+            check(argumentView.Wrap && argumentView.RowHeightOf(1) == Ceil(150, argumentView.WrapColumns) * 22 && WrapButton(argument).IsChecked == true, "--wrap starts with wrapping on");
+            argument.Close();
+
+            // ───────── 语言 ─────────
+            Palette.SaveLanguage("English"); Lang.Apply("English");
+            try
+            {
+                var english = Open(pluginsPath, left, right, check, ["--wrap"], "file compare in English");
+                check(ToolTip.GetTip(WrapButton(english))?.ToString() == Lang.Get("md_tip_wrap") && (ToolTip.GetTip(WrapButton(english))?.ToString() ?? "").StartsWith("Wrap long lines"),
+                    $"the tip comes from the pack (shows '{ToolTip.GetTip(WrapButton(english))}')");
+                string[] tips = english.GetVisualDescendants().OfType<Control>().Where(c => Avalonia.Automation.AutomationProperties.GetAutomationId(c) != "md_tip_lang")
+                    .Select(c => ToolTip.GetTip(c)?.ToString() ?? "").ToArray();
+                string[] foreign = tips.Where(t => t.Any(ch => ch is >= '\u3040' and <= '\u30ff' or >= '\u3400' and <= '\u9fff')).ToArray();
+                check(foreign.Length == 0, $"English: no tip in a Far-East script: {string.Join(" | ", foreign.Take(4))}");
+                english.Close();
+            }
+            finally { Palette.SaveLanguage("中文"); Lang.Apply("中文"); }
+        }
+        finally
+        {
+            Palette.SaveLanguage("中文"); Lang.Apply("中文");
+            try { Directory.Delete(root, true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine("wrap test files await process exit: " + root); }
+        }
+    }
+    private static Size Measured(this AlignedRowsView view) { view.Measure(new Size(view.Bounds.Width, double.PositiveInfinity)); return view.DesiredSize; }
+}

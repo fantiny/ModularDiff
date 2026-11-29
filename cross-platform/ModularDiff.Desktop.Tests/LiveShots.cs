@@ -39,6 +39,11 @@ internal static class LiveShots
         Directory.CreateDirectory(root);
         string left = Path.Combine(root, "L.txt"), right = Path.Combine(root, "R.txt");
         File.WriteAllText(left, "a\nb\nc\nd\ne\nf\ng\n"); File.WriteAllText(right, "a\nx\nc\nd\ne\nx\ng\n");
+        string wrapLeft = Path.Combine(root, "prose-L.txt"), wrapRight = Path.Combine(root, "prose-R.txt");
+        const string prose = "The quick brown fox jumps over the lazy dog while the quiet librarian shelves every book that the readers left on the long wooden table by the window.";
+        const string mixed = "\t\t这是第一段很长的中文,用来核对折行:宽字符占两列,遇到放不下的时候整段挪到下一条视觉行,不会被劈开。后面接一段 English words and\tsome tab stops,然后继续。";
+        File.WriteAllText(wrapLeft, "short line\n" + prose + "\n" + mixed + "\nleft only\ntail\n");
+        File.WriteAllText(wrapRight, "short line\n" + prose + "\n" + mixed.Replace("第一段", "第二段") + "\nright only\ntail\n");
         string codeLeft = Path.Combine(root, "Calculator.cs"), codeRight = Path.Combine(root, "Calculator.remote.cs");
         File.WriteAllText(codeLeft, "namespace Demo;\n\npublic sealed class Calculator\n{\n    public int Sum(int a, int b) => a + b;\n\n    // Multiply with overflow checks.\n    public int Multiply(int a, int b) => checked(a * b);\n}\n");
         File.WriteAllText(codeRight, "namespace Demo;\n\npublic sealed class Calculator\n{\n    public int Sum(int a, int b) => a - b;\n\n    public int Multiply(int a, int b) => checked(a * b);\n}\n");
@@ -98,7 +103,16 @@ internal static class LiveShots
         var code = await Open([codeLeft, codeRight]);
         Shot(code, "07-code.png");
 
-        // 6 英语、深色,带替换一行。
+        // 6 折行:长行、中文和 Tab;在折行的行上就地编辑,编辑框随行变高。
+        var wrapped = await Open([wrapLeft, wrapRight]);
+        wrapped.Wrap = true;
+        await Task.Delay(700);
+        Shot(wrapped, "09-wrap.png");
+        wrapped.BeginEditRow(2, true);
+        await Task.Delay(700);
+        Shot(wrapped, "10-wrap-editing.png");
+
+        // 7 英语、深色,带替换一行。
         Palette.SetDark(true); Palette.SaveLanguage("English"); Lang.Apply("English");
         var english = await Open([codeLeft, codeRight]);
         english.FindText = "int"; english.ShowReplace();

@@ -105,6 +105,10 @@ public sealed partial class MainWindow : Window
     private readonly Avalonia.Controls.Primitives.ToggleButton _ignoreWhitespace = new() { Content = "␣", MinWidth = 32, Padding = new Thickness(8, 4) };
     private readonly Avalonia.Controls.Primitives.ToggleButton _ignoreCase = new() { Content = "Aa", MinWidth = 32, Padding = new Thickness(8, 4) };
     private readonly Avalonia.Controls.Primitives.ToggleButton _autoRealign = new() { Content = "⚡", MinWidth = 32, Padding = new Thickness(8, 4) };
+    // 自动换行(⌥Z / ↩ / --wrap):与 WPF 的 WrapLines 同约定,默认关。
+    private readonly Avalonia.Controls.Primitives.ToggleButton _wrapButton = new() { Content = "↩", MinWidth = 32, Padding = new Thickness(8, 4) };
+    /// <summary>过长的行在视图宽度处折行显示。关着时在宽度处截断 —— 与原先一致。</summary>
+    public bool Wrap { get => _rows.Wrap; set => _wrapButton.IsChecked = value; }
     private readonly ComboBox _sessionBox = new() { Width = 170 }, _recentBox = new() { Width = 170 };
     private SessionStore.SessionFile _sessions = SessionStore.Load();
     private IReadOnlyList<string> _unimportant = [];
@@ -141,6 +145,9 @@ public sealed partial class MainWindow : Window
         _toolbar.Children.Add(LButton("⟳", "md_tip_realign", Realign));
         Tip(_autoRealign, "md_tip_auto");
         _toolbar.Children.Add(_autoRealign);
+        Tip(_wrapButton, "md_tip_wrap");
+        _wrapButton.IsCheckedChanged += (_, _) => _rows.Wrap = _wrapButton.IsChecked == true;
+        _toolbar.Children.Add(_wrapButton);
         _toolbar.Children.Add(LButton("◱", "md_tip_layout", () => { _rows.Vertical = !_rows.Vertical; _status.Text = Lang.Get(_rows.Vertical ? "status_layout_vertical" : "status_layout_horizontal"); }));
         _toolbar.Children.Add(LButton("⌗", "md_tip_format", FormatSide));
         _toolbar.Children.Add(LButton("◈", "md_tip_rules", EditRules));
@@ -331,6 +338,9 @@ public sealed partial class MainWindow : Window
             var command = Avalonia.Input.KeyModifiers.Meta | Avalonia.Input.KeyModifiers.Control;
             // 替换:Mac 上是 ⌥⌘F(⌘H 在那里是隐藏应用),别处是 Ctrl+H —— 与 WPF 版同。
             var alt = Avalonia.Input.KeyModifiers.Alt;
+            // 自动换行:⌥Z(与 WPF 的 Alt+Z 同键位);不带 ⌘/Ctrl,免得和撤销混在一起。
+            if (e.Key == Avalonia.Input.Key.Z && (e.KeyModifiers & alt) != 0 && (e.KeyModifiers & command) == 0)
+            { e.Handled = true; Wrap = !Wrap; }
             bool replaceKey = (e.Key == Avalonia.Input.Key.F && (e.KeyModifiers & command) != 0 && (e.KeyModifiers & alt) != 0)
                 || (e.Key == Avalonia.Input.Key.H && !OperatingSystem.IsMacOS() && e.KeyModifiers == Avalonia.Input.KeyModifiers.Control);
             if (replaceKey && !HexMode) { e.Handled = true; ShowReplace(); }
@@ -394,6 +404,7 @@ public sealed partial class MainWindow : Window
         _languageBox.SelectedItem = Lang.CurrentName;   // 恢复保存语言后回同步下拉框显示(此前恢复 English 仍显示"中文")
         ApplyLanguage();
         if (args.Contains("--auto-compare")) Opened += (_, _) => Run(Compare);
+        if (args.Contains("--wrap")) Wrap = true;   // 与 WPF 版同一个参数
     }
     /// <summary>默认比较算法:取目录中第一个算法插件("myers" 仅为空目录时的兜底,不再硬编码为指定算法)。</summary>
     private string FirstAlgorithmId() => _plugins.GetAll<IDiffAlgorithm>().FirstOrDefault()?.Id ?? "myers";
@@ -769,7 +780,12 @@ public sealed partial class MainWindow : Window
         _editorLoading = true; _cellEditor.Text = cell.Text; _editorLoading = false;
         _cellCommitted = cell.Text;
         var rect = _rows.CellRect(index, left);
-        _cellEditor.Width = rect.Width; _cellEditor.Height = AlignedRowsView.RowHeight;
+        // 折行时这一格有好几条视觉行高:编辑框跟着变高、里面的文字也折行。超长行不行 —— 文本框给一条很长的折行文本
+        // 排版是超线性的 —— 那时退回单行编辑框(和没折行时一样),视图在编辑期间不画这一格的折行文字。
+        bool tall = _rows.Wrap && _rows.VisualLinesOf(index, left) <= AlignedRowsView.MostLinesForATallEditor;
+        _rows.HiddenCell = _rows.Wrap && !tall ? (index, left) : null;
+        _cellEditor.TextWrapping = tall ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        _cellEditor.Width = rect.Width; _cellEditor.Height = tall ? rect.Height : AlignedRowsView.RowHeight;
         Canvas.SetLeft(_cellEditor, rect.X); Canvas.SetTop(_cellEditor, rect.Y);
         _cellEditor.IsVisible = true;
         _cellEditor.Focus(); _cellEditor.CaretIndex = _cellEditor.Text.Length;
@@ -801,6 +817,7 @@ public sealed partial class MainWindow : Window
         else if (_cellEditor.IsFocused || true) { /* TextChanged 已实时提交 */ }
         _editingRow = null;
         _cellEditor.IsVisible = false;
+        _rows.HiddenCell = null;
     }
     private void CellEdited(AlignedRow row, bool left, TextBox editor)
     {
