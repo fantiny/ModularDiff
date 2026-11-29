@@ -99,6 +99,12 @@ internal static class WrapTests
         check(AlignedRowsView.VisualLines("中文", 3) == 2 && AlignedRowsView.VisualLines("中文", 4) == 1 && AlignedRowsView.VisualLines("a中", 2) == 2,
             "a wide character takes two columns, and moves whole to the next line when one column is left");
         check(AlignedRowsView.VisualLines("🙂a", 2) == 2 && AlignedRowsView.VisualLines("🙂", 2) == 1, "an emoji takes two columns, not four");
+        // 快捷键判定(纯函数):⌥Z 换行;不带 ⌘/Ctrl,免得和撤销混在一起
+        var (meta, control, alt, shift, none) = (Avalonia.Input.KeyModifiers.Meta, Avalonia.Input.KeyModifiers.Control, Avalonia.Input.KeyModifiers.Alt, Avalonia.Input.KeyModifiers.Shift, Avalonia.Input.KeyModifiers.None);
+        check(MainWindow.IsWrapKey(Avalonia.Input.Key.Z, alt) && MainWindow.IsWrapKey(Avalonia.Input.Key.Z, alt | shift), "⌥Z (⌥⇧Z too) toggles wrapping");
+        check(!MainWindow.IsWrapKey(Avalonia.Input.Key.Z, meta | alt) && !MainWindow.IsWrapKey(Avalonia.Input.Key.Z, control | alt) && !MainWindow.IsWrapKey(Avalonia.Input.Key.Z, meta)
+            && !MainWindow.IsWrapKey(Avalonia.Input.Key.Z, control) && !MainWindow.IsWrapKey(Avalonia.Input.Key.Z, none) && !MainWindow.IsWrapKey(Avalonia.Input.Key.F, alt),
+            "⌘Z, ⌃Z, ⌥⌘Z and ⌥⌃Z are left to undo, as are Z alone and ⌥F");
         // 切片与定位:Tab 占 4 列;放不下的字符整段挪到下一条视觉行
         check(AlignedRowsView.Slices("a\tbcdef", 5).SequenceEqual([(0, 0, 2), (1, 2, 7)]) && AlignedRowsView.Slices("", 5).SequenceEqual([(0, 0, 0)])
             && AlignedRowsView.Slices("中文", 3).SequenceEqual([(0, 0, 1), (1, 1, 2)]),

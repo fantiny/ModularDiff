@@ -21,6 +21,15 @@ public sealed partial class MainWindow
     private readonly Button _replaceAllButton = new() { MinWidth = 84, Margin = new Thickness(8, 0, 0, 0) };
     private StringComparison FindComparison => _findCase.IsChecked == true ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
+    /// <summary>替换的快捷键:Mac 上是 ⌥⌘F(⌘H 在那里是隐藏应用),别处是 Ctrl+H —— 与 WPF 版同。
+    /// 纯函数:机器是不是 Mac 由调用方说,所以 Windows / Linux 的那一条在 Mac 上也测得到。</summary>
+    internal static bool IsReplaceKey(Avalonia.Input.Key key, Avalonia.Input.KeyModifiers modifiers, bool macos)
+    {
+        var command = Avalonia.Input.KeyModifiers.Meta | Avalonia.Input.KeyModifiers.Control;
+        return (key == Avalonia.Input.Key.F && (modifiers & command) != 0 && (modifiers & Avalonia.Input.KeyModifiers.Alt) != 0)
+            || (key == Avalonia.Input.Key.H && !macos && modifiers == Avalonia.Input.KeyModifiers.Control);
+    }
+
     private void BuildReplaceBar()
     {
         Tip(_replaceBox, "md_replace_text_tip");

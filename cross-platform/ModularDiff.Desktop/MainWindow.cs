@@ -110,6 +110,10 @@ public sealed partial class MainWindow : Window
     private readonly Avalonia.Controls.Primitives.ToggleButton _wrapButton = new() { Content = "↩", MinWidth = 32, Padding = new Thickness(8, 4) };
     /// <summary>过长的行在视图宽度处折行显示。关着时在宽度处截断 —— 与原先一致。</summary>
     public bool Wrap { get => _rows.Wrap; set => _wrapButton.IsChecked = value; }
+    /// <summary>自动换行的快捷键:⌥Z(与 WPF 的 Alt+Z 同键位);不带 ⌘/Ctrl,免得和撤销混在一起。</summary>
+    internal static bool IsWrapKey(Avalonia.Input.Key key, Avalonia.Input.KeyModifiers modifiers) =>
+        key == Avalonia.Input.Key.Z && (modifiers & Avalonia.Input.KeyModifiers.Alt) != 0
+            && (modifiers & (Avalonia.Input.KeyModifiers.Meta | Avalonia.Input.KeyModifiers.Control)) == 0;
     private readonly ComboBox _sessionBox = new() { Width = 170 }, _recentBox = new() { Width = 170 };
     private SessionStore.SessionFile _sessions = SessionStore.Load();
     private IReadOnlyList<string> _unimportant = [];
@@ -337,14 +341,9 @@ public sealed partial class MainWindow : Window
             if (e.Key == Avalonia.Input.Key.G && (e.KeyModifiers & (Avalonia.Input.KeyModifiers.Meta | Avalonia.Input.KeyModifiers.Control)) != 0)
             { e.Handled = true; Run(GoToLineAsync); }
             var command = Avalonia.Input.KeyModifiers.Meta | Avalonia.Input.KeyModifiers.Control;
-            // 替换:Mac 上是 ⌥⌘F(⌘H 在那里是隐藏应用),别处是 Ctrl+H —— 与 WPF 版同。
-            var alt = Avalonia.Input.KeyModifiers.Alt;
-            // 自动换行:⌥Z(与 WPF 的 Alt+Z 同键位);不带 ⌘/Ctrl,免得和撤销混在一起。
-            if (e.Key == Avalonia.Input.Key.Z && (e.KeyModifiers & alt) != 0 && (e.KeyModifiers & command) == 0)
-            { e.Handled = true; Wrap = !Wrap; }
-            bool replaceKey = (e.Key == Avalonia.Input.Key.F && (e.KeyModifiers & command) != 0 && (e.KeyModifiers & alt) != 0)
-                || (e.Key == Avalonia.Input.Key.H && !OperatingSystem.IsMacOS() && e.KeyModifiers == Avalonia.Input.KeyModifiers.Control);
-            if (replaceKey && !HexMode) { e.Handled = true; ShowReplace(); }
+            if (IsWrapKey(e.Key, e.KeyModifiers)) { e.Handled = true; Wrap = !Wrap; }
+            // 替换:Mac 上是 ⌥⌘F(⌘H 在那里是隐藏应用),别处是 Ctrl+H —— 与 WPF 版同。判定是纯函数,Windows / Linux 的那一条在本机也测得到。
+            if (IsReplaceKey(e.Key, e.KeyModifiers, OperatingSystem.IsMacOS()) && !HexMode) { e.Handled = true; ShowReplace(); }
             else if (e.Key == Avalonia.Input.Key.F && (e.KeyModifiers & command) != 0 && !HexMode)
             { e.Handled = true; ShowFind(); }
             else if (e.Key == Avalonia.Input.Key.F3 && _findBar.IsVisible)

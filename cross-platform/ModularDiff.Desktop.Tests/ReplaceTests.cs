@@ -85,6 +85,22 @@ internal static class ReplaceTests
         check(Dispatcher.UIThread.CheckAccess() && SynchronizationContext.Current is not null, "replace tests create windows: they need the UI thread and its synchronization context");
         var O = StringComparison.Ordinal; var I = StringComparison.OrdinalIgnoreCase;
 
+        // ───────── 快捷键判定:纯函数,所以 Windows / Linux 的 Ctrl+H 在 Mac 上也测得到 ─────────
+        var (meta, control, alt, shift) = (Avalonia.Input.KeyModifiers.Meta, Avalonia.Input.KeyModifiers.Control, Avalonia.Input.KeyModifiers.Alt, Avalonia.Input.KeyModifiers.Shift);
+        var none = Avalonia.Input.KeyModifiers.None;
+        bool R(Avalonia.Input.Key key, Avalonia.Input.KeyModifiers modifiers, bool mac) => MainWindow.IsReplaceKey(key, modifiers, mac);
+        check(R(Avalonia.Input.Key.F, meta | alt, mac: true) && R(Avalonia.Input.Key.F, meta | alt, mac: false), "⌥⌘F opens replace, on a Mac and elsewhere");
+        check(R(Avalonia.Input.Key.F, control | alt, mac: false) && R(Avalonia.Input.Key.F, control | alt, mac: true), "Ctrl+Alt+F does too, on any machine");
+        check(R(Avalonia.Input.Key.H, control, mac: false), "Ctrl+H opens replace on Windows and Linux, as in the WPF edition");
+        check(!R(Avalonia.Input.Key.H, control, mac: true) && !R(Avalonia.Input.Key.H, meta, mac: true) && !R(Avalonia.Input.Key.H, meta, mac: false),
+            "on a Mac, H with a command key is left alone: ⌘H hides the application");
+        check(!R(Avalonia.Input.Key.H, alt, mac: false) && !R(Avalonia.Input.Key.H, none, mac: false) && !R(Avalonia.Input.Key.H, control | shift, mac: false)
+            && !R(Avalonia.Input.Key.H, control | alt, mac: false) && !R(Avalonia.Input.Key.H, control | meta, mac: false),
+            "H with anything but Ctrl alone — shift, alt, no modifier, ⌘ as well — is not the replace key");
+        check(!R(Avalonia.Input.Key.F, meta, mac: true) && !R(Avalonia.Input.Key.F, control, mac: false) && !R(Avalonia.Input.Key.F, alt, mac: true) && !R(Avalonia.Input.Key.F, none, mac: false),
+            "⌘F, Ctrl+F, a bare F and ⌥F are not the replace key (⌘F is find)");
+        check(!R(Avalonia.Input.Key.G, control, mac: false) && !R(Avalonia.Input.Key.Z, alt, mac: false), "no other key: G is go to line, ⌥Z is wrapping");
+
         // ───────── 文本算术 ─────────
         check(TextReplace.Occurrences("aaa", "aa", O).SequenceEqual([0]), "occurrences do not overlap");
         check(TextReplace.Occurrences("Two two TWO", "two", I).SequenceEqual([0, 4, 8]) && TextReplace.Occurrences("Two two TWO", "two", O).SequenceEqual([4]), "every occurrence, case as asked");
@@ -269,6 +285,17 @@ internal static class ReplaceTests
             Press(keys, PhysicalKey.F, RawInputModifiers.Meta);
             check(keys.FindBarVisible && keys.ReplaceMode && keys.FindBox.IsFocused, "⌘F goes back to the search box and leaves the replace row as it is");
             keys.Close();
+            // 本机是 Mac:Ctrl+H 不是替换键(那是 Windows / Linux 的键位,由上面的纯函数表测;Mac 上 ⌘H 是隐藏应用,⌥⌘F 才是替换)。
+            // 焦点放在差异视图上 —— 在文本框里 Ctrl+H 是删前一个字符,轮不到窗口这一层。
+            var notHere = Open(pluginsPath, left, right, check);
+            notHere.GetVisualDescendants().OfType<AlignedRowsView>().Single().Focus(); Pump(notHere, 50);
+            Press(notHere, PhysicalKey.H, RawInputModifiers.Control);
+            check(!notHere.ReplaceMode && !notHere.FindBarVisible, $"on a Mac, Ctrl+H does not open replace (replace {notHere.ReplaceMode}, find bar {notHere.FindBarVisible})");
+            Press(notHere, PhysicalKey.H, RawInputModifiers.Meta);
+            check(!notHere.ReplaceMode && !notHere.FindBarVisible, "… nor does ⌘H: the system has it for hiding the application");
+            Press(notHere, PhysicalKey.F, RawInputModifiers.Alt | RawInputModifiers.Meta);
+            check(notHere.ReplaceMode, "… while ⌥⌘F does, from the same focus");
+            notHere.Close();
             var toggle = Open(pluginsPath, left, right, check);
             var toggleButton = toggle.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Concat(toggle.GetVisualDescendants().OfType<Button>())
                 .Single(control => Avalonia.Automation.AutomationProperties.GetAutomationId(control) == "md_replace_tip");
