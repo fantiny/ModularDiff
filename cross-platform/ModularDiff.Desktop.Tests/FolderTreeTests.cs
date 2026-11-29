@@ -274,6 +274,13 @@ internal static class FolderTreeTests
         check(adding < 1000 && topTime < 10, $"a tree grows in time for the scan's batches and its top comes at once: adding 50,000 entries {adding} ms (building {building} ms), the top rows {topTime} ms");
     }
 
+    private static void Press(MainWindow window, Avalonia.Input.PhysicalKey key)
+    {
+        HeadlessWindowExtensions.KeyPressQwerty(window, key, Avalonia.Input.RawInputModifiers.None);
+        HeadlessWindowExtensions.KeyReleaseQwerty(window, key, Avalonia.Input.RawInputModifiers.None);
+        Pump(window, 150);
+    }
+
     private static Button ById2(MainWindow window, string id) => window.GetVisualDescendants().OfType<Button>().Single(button => Avalonia.Automation.AutomationProperties.GetAutomationId(button) == id);
 
     private static Button ToggleFor(MainWindow window, FileComparison row) => window.FolderList.GetVisualDescendants().OfType<Button>()
@@ -359,6 +366,31 @@ internal static class FolderTreeTests
                 $"selecting a folder row — closed or not — means the files under it: {string.Join(", ", tree.SyncTargetPaths())}");
             tree.FolderList.SelectedItems?.Clear();
 
+            // ─--------- 键盘(与 WPF 的目录页同):回车在目录行上展开 / 折叠,→ 展开,← 折叠;回车在文件行上打开这一对 ─---------
+            // 焦点要落在那一行的容器上:列表本身不可聚焦(Focus() 返回 false),按键送到的是聚焦的元素
+            void FocusRow(FileComparison row) { tree.UpdateLayout(); (tree.FolderList.ContainerFromItem(row) as Control)?.Focus(); Pump(tree, 60); }
+            tree.FolderList.SelectedItems?.Add(Row(P("src"))); FocusRow(Row(P("src")));
+            Press(tree, Avalonia.Input.PhysicalKey.Enter);
+            check(tree.IsFolderExpanded(P("src")) && Shown().SequenceEqual([$"+{P("docs")}", $"+{P("src")}", $"+{P("src", "deep")}", P("src", "a.cs"), P("src", "c.txt"), "notes.md", "readme.md"]),
+                $"Enter on a folder row opens it: {string.Join(" | ", Shown())}");
+            check(tree.FolderList.SelectedItems?.Count == 1, $"… and the refresh that followed did not select the same row a second time ({tree.FolderList.SelectedItems?.Count} selected)");
+            Press(tree, Avalonia.Input.PhysicalKey.Enter);
+            check(!tree.IsFolderExpanded(P("src")) && Shown().SequenceEqual([$"+{P("docs")}", $"+{P("src")}", "notes.md", "readme.md"]), "… and closes it again");
+            Press(tree, Avalonia.Input.PhysicalKey.ArrowRight);
+            check(tree.IsFolderExpanded(P("src")), "→ opens the selected folder");
+            Press(tree, Avalonia.Input.PhysicalKey.ArrowRight);
+            check(tree.IsFolderExpanded(P("src")), "→ again leaves it open");
+            Press(tree, Avalonia.Input.PhysicalKey.ArrowLeft);
+            check(!tree.IsFolderExpanded(P("src")), "← closes it");
+            tree.FolderList.SelectedItems?.Clear(); tree.FolderList.SelectedItems?.Add(Row("notes.md")); FocusRow(Row("notes.md"));
+            Press(tree, Avalonia.Input.PhysicalKey.Enter);
+            var openedBy = DateTime.UtcNow.AddSeconds(15);
+            while (tree.SessionLeft is null && DateTime.UtcNow < openedBy) Pump(tree, 20);
+            check(tree.SessionLeft == Path.Combine(left, "notes.md") && tree.SessionRight == Path.Combine(right, "notes.md"),
+                $"Enter on a file row opens that pair ({tree.SessionLeft} ↔ {tree.SessionRight})");
+            tree.FolderList.SelectedItems?.Clear();
+            tree.GetVisualDescendants().OfType<TabControl>().Single().SelectedIndex = 2; Pump(tree, 150);   // 回到目录页,接着往下
+
             // ─--------- 新的一轮比较:树回到折叠(哪怕有目录留着展开;同一轮比较里,扫描期间展开的在最终结果里还开着) ─---------
             void Recompare(string leftPath, string rightPath, string what)
             {
@@ -384,10 +416,14 @@ internal static class FolderTreeTests
             { string target = Path.Combine(right2, Path.GetRelativePath(right, file)); Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.Copy(file, target); }
             Put(right2, P("extra", "new.txt"), "new here\n");
             Click(ToggleFor(tree, Row(P("src"))));
+            tree.FolderList.SelectedItems?.Add(Row("notes.md"));
             Recompare(left, right2, "another pair");
             check(Shown().SequenceEqual([$"+{P("docs")}", $"+{P("extra")}", $"+{P("src")}", "notes.md", "readme.md"]) && !tree.IsFolderExpanded(P("src")) && Row(P("extra")).Status == FileStatus.RightOnly
                 && tree.FolderTotalFiles == 7 && tree.FolderCountText == Lang.Get("folder_visible_summary", 2, 7),
                 $"another pair: the tree is the new result's, folded: {string.Join(" | ", Shown())} ({tree.FolderCountText})");
+            check(tree.FolderList.SelectedItems?.Count == 1 && (tree.FolderList.SelectedItems?[0] as FileComparison)?.RelativePath == "notes.md",
+                $"a row that was selected before the final result is still selected after it, once ({tree.FolderList.SelectedItems?.Count} selected: {string.Join(", ", tree.FolderList.SelectedItems?.Cast<FileComparison>().Select(r => r.RelativePath) ?? [])})");
+            tree.FolderList.SelectedItems?.Clear();
             Click(ToggleFor(tree, Row(P("extra"))));
             check(Shown().SequenceEqual([$"+{P("docs")}", $"+{P("extra")}", P("extra", "new.txt"), $"+{P("src")}", "notes.md", "readme.md"]), $"… and its folder opens like any other {string.Join(" | ", Shown())}");
             // ─--------- 语言:换语言时行模板重建,已经在屏幕上的折叠钮,提示跟着换。走真实的语言下拉框 —— 与用户同一条路 ─---------

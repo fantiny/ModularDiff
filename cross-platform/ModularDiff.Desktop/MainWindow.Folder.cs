@@ -97,6 +97,22 @@ public sealed partial class MainWindow
         _files.ItemsSource = _folderRows;
         _files.ItemTemplate = BuildFolderRowTemplate();
         _files.DoubleTapped += (_, _) => Run(OpenFolderSelection);
+        // 键盘,与 WPF 的目录页同:回车在目录行上是展开 / 折叠,在文件行上是打开;→ 展开选中的目录,← 折叠它。
+        // 走隧道,先把这几个键接住:列表项不处理它们,别让它们一路冒到窗口的快捷键去。
+        _files.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key is not (Avalonia.Input.Key.Enter or Avalonia.Input.Key.Left or Avalonia.Input.Key.Right)) return;
+            var selected = _files.SelectedItems?.Cast<FileComparison>().FirstOrDefault();
+            if (selected is null) return;
+            if (!selected.IsDirectory)
+            {
+                if (e.Key == Avalonia.Input.Key.Enter) { e.Handled = true; Run(OpenFolderSelection); }
+                return;
+            }
+            e.Handled = true;
+            bool open = e.Key == Avalonia.Input.Key.Enter ? !IsFolderExpanded(selected.RelativePath) : e.Key == Avalonia.Input.Key.Right;   // 回车是翻转
+            if (IsFolderExpanded(selected.RelativePath) != open) ToggleFolder(selected.RelativePath);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         _files.AddHandler(Avalonia.Input.InputElement.PointerReleasedEvent, (_, e) =>
         {
             if (e.GetCurrentPoint(_files).Properties.PointerUpdateKind != Avalonia.Input.PointerUpdateKind.RightButtonReleased) return;
@@ -247,8 +263,9 @@ public sealed partial class MainWindow
         SyncRows(_folderRows, desired);
         UpdateFolderToggles();
         if (keep is { Count: > 0 })
+            // 还在列表里、还选着的行不要再加一次:SelectedItems 允许重复,加两次之后"只选了一行"就不再是"只选了一行"(右键菜单的配对项因此消失)。
             foreach (var row in _folderRows)
-                if (keep.Contains(row.RelativePath)) _files.SelectedItems?.Add(row);
+                if (keep.Contains(row.RelativePath) && _files.SelectedItems?.Contains(row) != true) _files.SelectedItems?.Add(row);
         UpdateFolderCount();
     }
 
@@ -393,7 +410,7 @@ public sealed partial class MainWindow
         _pickedLeft = _pickedRight = null;
         RefreshFolderView(keepSelection: false);
         if (keep is { Count: > 0 })
-            foreach (var row in _folderRows) if (keep.Contains(row.RelativePath)) _files.SelectedItems?.Add(row);
+            foreach (var row in _folderRows) if (keep.Contains(row.RelativePath) && _files.SelectedItems?.Contains(row) != true) _files.SelectedItems?.Add(row);
         if (switchToTab) _tabs.SelectedIndex = 2;
         var files = result.Files.Where(f => !f.IsDirectory).ToArray();
         int equal = files.Count(f => f.Status == FileStatus.Equal), different = files.Count(f => f.Status is FileStatus.Modified or FileStatus.LeftOnly or FileStatus.RightOnly), errors = files.Count(f => f.Status == FileStatus.Error);
