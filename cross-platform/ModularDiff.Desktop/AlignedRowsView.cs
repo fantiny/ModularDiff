@@ -11,9 +11,12 @@ namespace ModularDiff.Desktop;
 /// <summary>差异对齐自绘视图(移植 WPF DiffPane 思路):统一行高、只渲染视口、词级高亮、行背景与行号。
 /// 渲染与输入分离 —— 点击文本区时向宿主请求就地编辑(宿主把 TextBox 覆盖到单元格上,输入法安全);
 /// 行号列负责选择(单击/Shift 范围/Cmd 点选/左键拖动),右键交宿主构建换行/格式化菜单。</summary>
-public sealed class AlignedRowsView : Control
+public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
 {
     public const double RowHeight = 22;
+    /// <summary>整个控件的范围之内都算点中了它。渲染器的命中测试是按画了什么逐笔判定的:没有底色的行(两侧相等的行)只有压在字形上才点得到,
+    /// 于是点行号列选不中、拖选断掉、空白处右键没有菜单 —— 自 11-10 改成自绘以来一直如此。</summary>
+    bool Avalonia.Rendering.ICustomHitTest.HitTest(Point point) => Bounds.Contains(point);
     private const double NumberWidth = 46, TextSize = 13, MarkerWidth = 54;
     private static readonly FontFamily Mono = new("Cascadia Code,Menlo,DejaVu Sans Mono,monospace");
     private static readonly Typeface Typeface = new(Mono);
@@ -52,17 +55,19 @@ public sealed class AlignedRowsView : Control
         double half = Math.Max(80, Bounds.Width / 2);
         return new Rect(left ? 0 : half, row * RowHeight, half, RowHeight);
     }
+    /// <summary>一个点落在哪一行、哪一侧。左侧是左半边(上下布局里是上面那一条)。
+    /// 此前这里返回的是"在右半边",调用处却当"左侧"用:点左边的文字只是选中、进不了编辑,点右边打开的是左边那一格。</summary>
     private (int Row, bool Left)? BandAt(Point point)
     {
         if (_vertical)
         {
             int slot = (int)(point.Y / RowHeight);
             if (slot < 0 || slot / 2 >= _rows.Count) return null;
-            return (slot / 2, slot % 2 == 1);
+            return (slot / 2, slot % 2 == 0);
         }
         int row = (int)(point.Y / RowHeight);
         if (row < 0 || row >= _rows.Count) return null;
-        return (row, point.X >= Math.Max(80, Bounds.Width / 2));
+        return (row, point.X < Math.Max(80, Bounds.Width / 2));
     }
     public IReadOnlyList<AlignedRow> Rows { get => _rows; set { _rows = value; _selected.Clear(); _primary = _anchor = -1; _textAnchor = _textHead = null; ResetPointerState(); SetFind(_findQuery, _findIgnoreCase); InvalidateMeasure(); InvalidateVisual(); } }
     /// <summary>一侧的文字变了而对齐不动:换成跟随后的行(见 RowFollow)。选中的行、书签、跨行选区按"还是同一行"跟过去;

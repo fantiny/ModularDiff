@@ -38,7 +38,8 @@ public sealed partial class MainWindow : Window
     private readonly TextBox _findBox = new() { Watermark = Lang.Get("a11y_find"), Width = 380, MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly TextBlock _findCount = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0), MinWidth = 64 };
     private readonly Avalonia.Controls.Primitives.ToggleButton _findCase = new() { Content = "Aa", Padding = new Thickness(6, 2) };
-    private readonly TextBox _cellEditor = new() { Name = "CellEditor", FontFamily = new FontFamily("Cascadia Code,Menlo,DejaVu Sans Mono,monospace"), FontSize = 13, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0), VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+    private readonly TextBox _cellEditor = new() { Name = "CellEditor", FontFamily = new FontFamily("Cascadia Code,Menlo,DejaVu Sans Mono,monospace"), FontSize = 13, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0), VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        MinHeight = 0 };   // 主题给文本框的最小高度是 32,比一行(22)高:不清掉,编辑框会压到下一行的上沿
     private AlignedRow? _editingRow; private bool _editingLeft, _editorLoading;
     // 打开着的编辑框上一次写进缓冲区的文字(按它自己的写法):打开时是那一行,粘贴进来几行就是几行。
     private string _cellCommitted = "";
@@ -199,6 +200,9 @@ public sealed partial class MainWindow : Window
         var paths = Columns(PathPanel(_leftPath), PathPanel(_rightPath));
         _diffTab.Header = Lang.Get("md_tab_diff");
         _diffScroll.Content = new Grid { Children = { _rows, _editorHost } };
+        // 这里的滚动由视图自己管(EnsureVisible)。编辑框获得焦点时滚动容器会想把它滚进视口,而那一刻它还没按新位置排版:
+        // 结果是滚到顶上,或者滚到上一次编辑的那一行。
+        ScrollViewer.SetBringIntoViewOnFocusChange(_diffScroll, false);
         BuildFindBar();
         _diffHost.RowDefinitions = new RowDefinitions("Auto,*");
         _diffHost.Children.Add(_findBar);
