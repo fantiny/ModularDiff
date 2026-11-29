@@ -405,14 +405,11 @@ public sealed partial class MainWindow
         _directory = result; _pair = null;
         FolderCompareComplete = true;
         _scanStatus = _compareStatus = "";
-        var keep = _files.SelectedItems?.Cast<FileComparison>().Select(f => f.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _folderAll.Clear();
         foreach (var entry in result.Files) InsertFolderEntry(entry);
         _folderTree = tree ?? FolderTree.Build(result.Files);
         _pickedLeft = _pickedRight = null;
-        RefreshFolderView(keepSelection: false);
-        if (keep is { Count: > 0 })
-            foreach (var row in _folderRows) if (keep.Contains(row.RelativePath) && _files.SelectedItems?.Contains(row) != true) _files.SelectedItems?.Add(row);
+        RefreshFolderView(keepSelection: true);   // 选中项按路径保留 —— 与扫描期间的刷新走同一条路
         if (switchToTab) _tabs.SelectedIndex = 2;
         var files = result.Files.Where(f => !f.IsDirectory).ToArray();
         int equal = files.Count(f => f.Status == FileStatus.Equal), different = files.Count(f => f.Status is FileStatus.Modified or FileStatus.LeftOnly or FileStatus.RightOnly), errors = files.Count(f => f.Status == FileStatus.Error);
