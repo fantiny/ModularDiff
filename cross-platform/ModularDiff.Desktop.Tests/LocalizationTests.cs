@@ -134,6 +134,37 @@ internal static class LocalizationTests
                 $"the export's status is composed in the UI language (shows '{pair.StatusText}')");
             pair.Close();
 
+            // ───────── 两个主窗口都开着:在一个里换语言,另一个也跟着换 ─────────
+            // 此前只有换语言的那个窗口重新本地化:另一个的页签、提示、水印留在旧语言里,而它之后写出的状态栏已经是新语言。
+            Use("English");
+            var first = Open(["--plugins", pluginsPath, "--left", pairLeft, "--right", pairRight, "--auto-compare"], check, TextRowsShown, "one of two windows, English");
+            var second = Open(["--plugins", pluginsPath, "--left", pairLeft, "--right", pairRight, "--auto-compare"], check, TextRowsShown, "two of two windows, English");
+            second.GetVisualDescendants().OfType<TabControl>().Single().SelectedIndex = 1; Pump(second, 200);   // the edit tab's captions and tips exist once it has been shown
+            check(second.Title == "ModularDiff · Cross-platform" && second.PathBarBoxes[0].Watermark == "Left file or folder" && ShownText(second).Contains("Undo edits on this side"),
+                $"precondition: the second window is in English (title '{second.Title}'; hint '{second.PathBarBoxes[0].Watermark}')");
+            ById<ComboBox>(first, "md_tip_lang").SelectedItem = "中文"; Pump(first, 400); Pump(second, 100);
+            check(second.Title == first.Title && first.Title != "ModularDiff · Cross-platform" && Equals(ById<ComboBox>(second, "md_tip_lang").SelectedItem, "中文"),
+                $"a language chosen in one window reaches the other: its title and its language box follow (title '{second.Title}'; the other's '{first.Title}'; box '{ById<ComboBox>(second, "md_tip_lang").SelectedItem}')");
+            string[] secondNow = ShownText(second);
+            check(second.PathBarBoxes[0].Watermark == Lang.Get("md_path_left_hint") && secondNow.Contains(Lang.Get("md_undo_side"))
+                && !secondNow.Contains("Undo edits on this side") && !secondNow.Contains("Left file or folder"),
+                $"… and its hints and tips are in the new language, with nothing left of the old one (hint '{second.PathBarBoxes[0].Watermark}')");
+            foreign = secondNow.Where(t => t.Contains("Undo edits on this side") || t.Contains("file or folder") || t.Contains("Cross-platform")).ToArray();
+            check(foreign.Length == 0, $"the second window keeps nothing of the English UI: {string.Join(" | ", foreign.Take(5))}");
+            ById<ComboBox>(second, "md_tip_lang").SelectedItem = "English"; Pump(second, 400); Pump(first, 100);
+            check(first.Title == "ModularDiff · Cross-platform" && first.PathBarBoxes[0].Watermark == "Left file or folder" && second.Title == first.Title
+                && Equals(ById<ComboBox>(first, "md_tip_lang").SelectedItem, "English"),
+                $"… and back, whichever window asks (title '{first.Title}'; hint '{first.PathBarBoxes[0].Watermark}'; the other's title '{second.Title}')");
+            first.Close(); second.Close();
+
+            // 关掉的窗口不再收语言通知:事件是静态的,攥着关掉的窗口就放不掉了
+            int Subscribers() => (typeof(Lang).GetField("Changed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)?.GetValue(null) as Delegate)?.GetInvocationList().Length ?? 0;
+            int beforeOpening = Subscribers();
+            var closing = Open(["--plugins", pluginsPath, "--left", pairLeft, "--right", pairRight, "--auto-compare"], check, TextRowsShown, "a window on its way out");
+            int whileOpen = Subscribers();
+            closing.Close();
+            check(whileOpen == beforeOpening + 1 && Subscribers() == beforeOpening, $"a closed window lets go of the language notification (subscribers {beforeOpening} → {whileOpen} → {Subscribers()})");
+
             // ───────── 合并窗口:此前在任何语言下都是中文 ─────────
             Use("English");
             var merge = new MergeWindow(Path.Combine(root, "base.txt"), Path.Combine(root, "local.txt"), Path.Combine(root, "remote.txt"), plugins);

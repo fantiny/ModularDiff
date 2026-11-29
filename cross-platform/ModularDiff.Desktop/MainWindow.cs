@@ -61,6 +61,7 @@ public sealed partial class MainWindow : Window
     private string AlgorithmTip() => _unimportant.Count > 0 ? Lang.Get("md_algo_box_tip", Lang.Get("md_tip_algo"), _unimportant.Count) : Lang.Get("md_tip_algo");
     private void ApplyLanguage()
     {
+        _languageBox.SelectedItem = Lang.CurrentName;   // 语言可能是别的窗口换的:框显示的是当前语言
         Title = Lang.Get("md_title");
         _diffTab.Header = Lang.Get("md_tab_diff");
         _editTab.Header = Lang.Get("md_tab_edit");      // 三个 tab 头全部纳入语言切换(此前编辑/目录页永不更新)
@@ -168,9 +169,9 @@ public sealed partial class MainWindow : Window
         {
             if (languageBox.SelectedItem is string name && !string.Equals(name, Lang.CurrentName))
             {
+                // Lang.Apply 通知每一个开着的主窗口(构造函数里订阅的):各自重新本地化,带配方的状态文本(如目录汇总)也按新语言重新生成。
                 Lang.Apply(name);
                 Palette.SaveLanguage(name);
-                ApplyLanguage();   // 带配方的状态文本(如目录汇总)会按新语言重新生成
                 // 状态栏显示的是别的内容(目录汇总等)时不抢它的位置;显示的是上一次的切换通知或启动提示时,换成这一次的语言。
                 if (!_status.HasRecipe || ReferenceEquals(_status.Recipe, _languageNotice) || ReferenceEquals(_status.Recipe, _startupNotice))
                 {
@@ -316,7 +317,7 @@ public sealed partial class MainWindow : Window
             catch (Exception ex) { _status.Text = Lang.Get("md_close_save_failed", Lang.Text(ex.Message)); }
             finally { _closePending = false; }
         };
-        Closed += (_, _) => { _debounce.Stop(); if (_ownsPlugins) _plugins.Dispose(); System.Threading.Interlocked.Decrement(ref _windowCount); };
+        Closed += (_, _) => { Lang.Changed -= ApplyLanguage; _debounce.Stop(); if (_ownsPlugins) _plugins.Dispose(); System.Threading.Interlocked.Decrement(ref _windowCount); };
         if (_plugins.Diagnostics.Count > 0) { _status.Text = string.Join("\n", _plugins.Diagnostics.Select(Lang.Text)); _toolbar.IsEnabled = false; }
         else
         {
@@ -401,8 +402,9 @@ public sealed partial class MainWindow : Window
         });
         if (Palette.IsDark) RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
         if (Palette.SavedLanguage is { } saved && Lang.Available.Contains(saved)) Lang.Apply(saved);
-        _languageBox.SelectedItem = Lang.CurrentName;   // 恢复保存语言后回同步下拉框显示(此前恢复 English 仍显示"中文")
-        ApplyLanguage();
+        ApplyLanguage();                                 // 里面把语言下拉框回同步成当前语言(此前恢复 English 仍显示"中文")
+        // 语言是整个进程的:此前只有换语言的那个窗口重新本地化,别的主窗口的页签、提示、水印留在旧语言里。
+        Lang.Changed += ApplyLanguage;
         if (args.Contains("--auto-compare")) Opened += (_, _) => Run(Compare);
         if (args.Contains("--wrap")) Wrap = true;   // 与 WPF 版同一个参数
     }
