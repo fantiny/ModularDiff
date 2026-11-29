@@ -231,6 +231,26 @@ internal static class WrapTests
             check(!Amber(pastSecond), $"the second part of the match ends where the match does, four columns into the visual line ({pastSecond})");
             found.Close();
 
+            // 宽字符占两列,一条视觉行上放得下的字符数不到列数的一半:跨过边界的匹配,前一段在这一行就停住,
+            // 不会按"列数"铺到这一行文字之外的地方去。(切片的字符数可以比列数少 —— 只有宽字符和 Tab 会这样。)
+            string wideLeft = Path.Combine(root, "wide-L.txt"), wideRight = Path.Combine(root, "wide-R.txt");
+            int perLine = c / 2;                                                   // wide characters on a visual line
+            string wideText = new string('甲', perLine - 1) + "目标" + new string('乙', 40);   // 目标 begins on the last wide character of the first visual line
+            File.WriteAllText(wideLeft, wideText + "\n"); File.WriteAllText(wideRight, wideText + "\n");
+            var wided = Open(pluginsPath, wideLeft, wideRight, check, ["--wrap"], "file compare in wide characters");
+            var widedView = View(wided);
+            widedView.Focus(); Pump(wided, 50);
+            wided.FindText = "目标"; Pump(wided, 150);
+            double wideTop = widedView.RowTopOf(0);
+            var lastWide = Pixel(wided, InWindow(widedView, wided, 46 + (c - 1.5) * widedView.CharacterWidth, wideTop + 3));
+            var pastTheLine = Pixel(wided, InWindow(widedView, wided, 46 + (c + 0.5) * widedView.CharacterWidth, wideTop + 3));
+            var further = Pixel(wided, InWindow(widedView, wided, 46 + (c + 2.5) * widedView.CharacterWidth, wideTop + 3));
+            check(widedView.WrapColumns == c && widedView.FindMatch == (0, true, perLine - 1, 2) && widedView.RowHeightOf(0) == Ceil(2 * (wideText.Length), c) * 22,
+                $"the sample as expected (columns {widedView.WrapColumns}, match {widedView.FindMatch}, row height {widedView.RowHeightOf(0)})");
+            check(Amber(lastWide) && !Amber(pastTheLine) && !Amber(further),
+                $"a match that crosses the end of a visual line of wide characters is painted up to that end and no further ({lastWide}; past it {pastTheLine}, {further})");
+            wided.Close();
+
             // 折行的绘制里 Tab 占 4 列(画成 4 个空格),和高亮的位置同一个算法
             string tabLeft = Path.Combine(root, "tab-L.txt"), tabRight = Path.Combine(root, "tab-R.txt");
             File.WriteAllText(tabLeft, "head\n\txxxxxxxx\n"); File.WriteAllText(tabRight, "head\n\txxxxxxxx\n");
@@ -241,6 +261,36 @@ internal static class WrapTests
                 && IsInk(Pixel(tabbed, InWindow(tabbedView, tabbed, 46 + 5.5 * tabbedView.CharacterWidth, tabTop + 11))),
                 "on: a tab takes four columns, so what follows it starts in the fifth");
             tabbed.Close();
+
+            // Tab 不在制表位上的时候也是 4 列(从它自己起算,不是到下一个制表位):x 之后是 Tab,后面的 x 在第 6 列(下标 5)
+            string offStopLeft = Path.Combine(root, "offstop-L.txt"), offStopRight = Path.Combine(root, "offstop-R.txt");
+            File.WriteAllText(offStopLeft, "head\nx\txxxxxxxx\n"); File.WriteAllText(offStopRight, "head\nx\txxxxxxxx\n");
+            var offStop = Open(pluginsPath, offStopLeft, offStopRight, check, ["--wrap"], "file compare with a tab off a tab stop");
+            var offStopView = View(offStop);
+            double offStopTop = offStopView.RowTopOf(1);
+            check(IsInk(Pixel(offStop, InWindow(offStopView, offStop, 46 + 0.5 * offStopView.CharacterWidth, offStopTop + 11)))
+                && !IsInk(Pixel(offStop, InWindow(offStopView, offStop, 46 + 3.5 * offStopView.CharacterWidth, offStopTop + 11)))
+                && !IsInk(Pixel(offStop, InWindow(offStopView, offStop, 46 + 4.5 * offStopView.CharacterWidth, offStopTop + 11)))
+                && IsInk(Pixel(offStop, InWindow(offStopView, offStop, 46 + 5.5 * offStopView.CharacterWidth, offStopTop + 11))),
+                "on: a tab off a tab stop still takes four columns from where it is: x, four blank, then x in the sixth");
+            offStop.Close();
+
+            // 行尾标记(CRLF)只在最后一条视觉行上,不跟着每一条视觉行走
+            string endedLeft = Path.Combine(root, "ended-L.txt"), endedRight = Path.Combine(root, "ended-R.txt");
+            File.WriteAllText(endedLeft, "head\r\n" + X(150) + "\r\n"); File.WriteAllText(endedRight, "head\r\n" + X(150) + "\r\n");
+            var ended = Open(pluginsPath, endedLeft, endedRight, check, ["--wrap"], "file compare with CRLF endings");
+            var endedView = View(ended);
+            double bandRight = endedView.Bounds.Width / 2;                 // the left side's band
+            // 标记在行尾标记的地方(右起 54 像素):那里除了标记没有别的。看有没有深色的像素(标记是灰的,底色是白的)。
+            const double markerWidth = 54;
+            bool Dark((byte R, byte G, byte B, byte A) pixel) => pixel.R < 200 && pixel.G < 200 && pixel.B < 200;
+            bool MarkerInk(double y) => Enumerable.Range(0, (int)markerWidth - 6).Any(step => Dark(Pixel(ended, InWindow(endedView, ended, bandRight - markerWidth + 5 + step, y))));
+            double endedTop = endedView.RowTopOf(1); int endedLines = (int)(endedView.RowHeightOf(1) / 22);
+            check(endedLines == Ceil(150, c) && endedLines >= 2 && MarkerInk(endedView.RowTopOf(0) + 11),
+                $"the sample as expected, and the marker is found where it is drawn on a one-line row ({endedLines} visual lines; head row: {MarkerInk(endedView.RowTopOf(0) + 11)})");
+            check(!MarkerInk(endedTop + 11) && MarkerInk(endedTop + (endedLines - 1) * 22 + 11),
+                $"the ending marker sits on the last visual line of a folded line, and on no other ({endedLines} visual lines; first {MarkerInk(endedTop + 11)}, last {MarkerInk(endedTop + (endedLines - 1) * 22 + 11)})");
+            ended.Close();
 
             // 语法着色:落在第二条视觉行上的关键字仍然是关键字的颜色。
             // (引擎的规则正则在进程里第一次执行时要现编译,会超过它自己的匹配超时:一种语言的首帧可能不着色,下一次重绘才有。
@@ -337,6 +387,34 @@ internal static class WrapTests
             clock.Stop();
             check(clock.ElapsedMilliseconds < 1500, $"with wrapping on, a hundred-thousand-character line costs no seconds: {clock.ElapsedMilliseconds} ms for five edits and thirty frames");
             huge.Close();
+
+            // 只画落在视口里的那几条视觉行:一百万字符的一行折成两万条,一帧画的仍然只是看得见的三十来条
+            string millionLeft = Path.Combine(root, "million-L.txt"), millionRight = Path.Combine(root, "million-R.txt");
+            File.WriteAllText(millionLeft, X(1_000_000) + "\n"); File.WriteAllText(millionRight, X(1_000_000) + "\n");
+            var million = Open(pluginsPath, millionLeft, millionRight, check, ["--wrap"], "million-character line");
+            var millionView = View(million);
+            check(millionView.RowCount == 1 && millionView.RowHeightOf(0) == Ceil(1_000_000, millionView.WrapColumns) * 22, $"the million-character line is laid out by its length ({millionView.RowHeightOf(0) / 22} visual lines)");
+            clock.Restart();
+            for (int tick = 0; tick < 10; tick++) { millionView.InvalidateVisual(); million.UpdateLayout(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+            clock.Stop();
+            check(clock.ElapsedMilliseconds < 500, $"only the visual lines on the screen are drawn: a million-character line, ten frames in {clock.ElapsedMilliseconds} ms");
+            million.Close();
+
+            // 关着的时候行变了,再打开:按现在的行重排(窗口宽度没变,不会因为宽度而重排)
+            var again = Open(pluginsPath, left, right, check);
+            var againView = View(again);
+            againView.Focus(); Pump(again, 50);
+            Press(again, PhysicalKey.Z, RawInputModifiers.Alt);
+            int againColumns = againView.WrapColumns;
+            check(againView.RowHeightOf(1) == Ceil(150, againColumns) * 22, $"on: the long line is laid out ({againView.RowHeightOf(1) / 22} visual lines at {againColumns} columns)");
+            Press(again, PhysicalKey.Z, RawInputModifiers.Alt);
+            EditCell(again, 1, true, X(400, 'z'), check);                  // the rows change while wrapping is off
+            check(!againView.Wrap && againView.RowHeightOf(1) == 22 && againView.Rows[1].Left?.Text.Length == 400, $"off: the edit took, every row one line high ({againView.Rows[1].Left?.Text.Length} characters)");
+            Press(again, PhysicalKey.Z, RawInputModifiers.Alt);
+            check(againView.Wrap && againView.WrapColumns == againColumns && againView.RowHeightOf(1) == Ceil(400, againColumns) * 22
+                && againView.RowTopOf(2) == 22 + Ceil(400, againColumns) * 22 && againView.Rows[1].Left?.Text.Length == 400,
+                $"on again at the same width: the rows are laid out as they are now ({againView.RowHeightOf(1) / 22} visual lines, {Ceil(400, againColumns)} expected)");
+            again.Close();
 
             // ───────── 关回去:一切照旧 ─────────
             view.Focus(); Pump(pair, 50);
