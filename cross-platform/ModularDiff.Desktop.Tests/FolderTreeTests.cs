@@ -417,7 +417,15 @@ internal static class FolderTreeTests
             Put(right2, P("extra", "new.txt"), "new here\n");
             Click(ToggleFor(tree, Row(P("src"))));
             tree.FolderList.SelectedItems?.Add(Row("notes.md"));
-            Recompare(left, right2, "another pair");
+            // 新的一轮比较一开始树就折叠,不等任何结果到达(小目录的比较比定时器一拍还快,根波增量会被最终结果作废)
+            tree.SetPathBars(left, right2); tree.CommitPathBars();
+            check(!tree.FolderCompareComplete && !tree.IsFolderExpanded(P("src"))
+                && Shown().SequenceEqual([$"+{P("docs")}", $"+{P("src")}", "notes.md", "readme.md"]),
+                $"the moment a new compare starts the tree is folded, before any result arrives: {string.Join(" | ", Shown())}");
+            var until2 = DateTime.UtcNow.AddSeconds(15);
+            while (!tree.FolderCompareComplete && DateTime.UtcNow < until2) { Pump(tree, 20); }
+            check(tree.FolderCompareComplete, $"another pair: it finished (status: {tree.StatusText})");
+            Pump(tree, 100);
             check(Shown().SequenceEqual([$"+{P("docs")}", $"+{P("extra")}", $"+{P("src")}", "notes.md", "readme.md"]) && !tree.IsFolderExpanded(P("src")) && Row(P("extra")).Status == FileStatus.RightOnly
                 && tree.FolderTotalFiles == 7 && tree.FolderCountText == Lang.Get("folder_visible_summary", 2, 7),
                 $"another pair: the tree is the new result's, folded: {string.Join(" | ", Shown())} ({tree.FolderCountText})");

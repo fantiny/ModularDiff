@@ -310,7 +310,9 @@ public sealed partial class MainWindow
         FolderCompareComplete = false;
         // 新的一轮比较:树回到折叠(与 WPF 同,它在开始比较时丢掉整棵树)。放在这里,而不是等根波到达:
         // 小目录比较得比定时器的一拍还快,根波增量会被随后到达的最终结果作废,永远到不了界面。
+        // 清完立刻刷新:眼前的树在这一刻就折叠,不等第一个结果 —— 否则扫描期间看到的还是上一轮展开着的样子。
         _folderExpanded.Clear();
+        RefreshFolderView(keepSelection: true);
         lock (_folderDeltas) _folderDeltas.Clear();
         if (!_folderUiTimer.IsEnabled) _folderUiTimer.Start();
     }
