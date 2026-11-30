@@ -370,6 +370,9 @@ try
         .Where(button => button.Content is string text && text.Length is >= 1 and <= 2 && text.All(ch => ch >= '\u2000' && !char.IsLetter(ch))).ToArray();
     Check(iconButtons.Length >= 12 && iconButtons.All(button => button.FontFamily == symbolFont),
         $"every icon button is set in the symbol font, not left to the system's fallback ({iconButtons.Length} icon buttons; not set: {string.Join(" ", iconButtons.Where(button => button.FontFamily != symbolFont).Select(button => button.Content))})");
+    Check(ModularDiff.Desktop.MainWindow.IsIcon("↩") && ModularDiff.Desktop.MainWindow.IsIcon("💾") && ModularDiff.Desktop.MainWindow.IsIcon("→←") && ModularDiff.Desktop.MainWindow.IsIcon("Aa") == false
+            && !ModularDiff.Desktop.MainWindow.IsIcon("替换") && !ModularDiff.Desktop.MainWindow.IsIcon("OK") && !ModularDiff.Desktop.MainWindow.IsIcon("") && !ModularDiff.Desktop.MainWindow.IsIcon(null),
+        "what counts as an icon: one or two symbol characters, an emoji's pair included — never a word, never nothing");
     var wordButtons = syntaxWindow.GetVisualDescendants().OfType<Avalonia.Controls.Button>().Where(button => button.Content is string text && text.Any(char.IsLetter)).ToArray();
     Check(wordButtons.Length > 0 && wordButtons.All(button => button.FontFamily != symbolFont),
         $"buttons that carry words keep the text font ({string.Join(" ", wordButtons.Select(button => button.Content))})");

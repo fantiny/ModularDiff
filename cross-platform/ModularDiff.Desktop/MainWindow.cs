@@ -112,6 +112,8 @@ public sealed partial class MainWindow : Window
     /// 回退是按单个字符找字体,不看变体选择符。Apple Symbols 在 macOS 上有这里用到的每一个单色符号(逐个核对过);
     /// 只有 💾 和 🌙 不在里面 —— 它们本来就该是彩色的表情,照旧回退。</summary>
     internal static readonly FontFamily Symbols = new("Apple Symbols,Segoe UI Symbol,DejaVu Sans,Noto Sans Symbols 2");
+    /// <summary>按钮的内容是不是图标:一两个符号字符(表情的代理对算一个字符位),不含文字。</summary>
+    internal static bool IsIcon(string? text) => text is { Length: >= 1 and <= 2 } && text.All(ch => ch >= '\u2000' && !char.IsLetter(ch));
     private readonly Avalonia.Controls.Primitives.ToggleButton _wrapButton = new() { Content = "↩", FontFamily = Symbols, MinWidth = 32, Padding = new Thickness(8, 4) };
     /// <summary>过长的行在视图宽度处折行显示。关着时在宽度处截断 —— 与原先一致。</summary>
     public bool Wrap { get => _rows.Wrap; set => _wrapButton.IsChecked = value; }
@@ -866,8 +868,7 @@ public sealed partial class MainWindow : Window
     }
     private static Button Button(string icon, string tip, Action action)
     {
-        // 全是符号字符(一两个,含表情的代理对)= 图标:用符号字体(见 Symbols);文字标题的按钮(对话框的"确定""取消")照旧。
-        bool symbol = icon.Length is >= 1 and <= 2 && icon.All(ch => ch >= '\u2000' && !char.IsLetter(ch));
+        bool symbol = IsIcon(icon);   // 图标用符号字体(见 Symbols);文字标题的按钮(对话框的"确定""取消")照旧
         var button = new Button { Content = icon, MinWidth = 32, Padding = new Thickness(8, 4) };
         if (symbol) button.FontFamily = Symbols;
         ToolTip.SetTip(button, tip); button.Click += (_, _) => action(); return button;
