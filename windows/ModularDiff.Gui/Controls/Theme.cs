@@ -119,7 +119,7 @@ public static class Theme
         ["DiffGhost"] = "#F2F4F7", ["DiffSelected"] = "#D9E8FF",
         ["ChangedText"] = "#A52D22", ["ChangedBackground"] = "#FFD4BC",
         ["ModifiedBar"] = "#EAA05B", ["DeletedBar"] = "#D76565", ["InsertedBar"] = "#65A67F",
-        ["SyntaxKeyword"] = "#2E60AA", ["SyntaxString"] = "#98632C", ["SyntaxComment"] = "#6A8473",
+        ["SyntaxKeyword"] = "#2E60AA", ["SyntaxString"] = "#98632C", ["SyntaxComment"] = "#5E7A69",
         ["SyntaxNumber"] = "#7A3E9D", ["SyntaxType"] = "#0B7285",
         ["Gutter"] = "#F7F8FA", ["Caret"] = "#254E86",
     };
@@ -133,7 +133,7 @@ public static class Theme
         ["DiffGhost"] = "#333344", ["DiffSelected"] = "#3B4A6B",
         ["ChangedText"] = "#F38BA8", ["ChangedBackground"] = "#5B3A48",
         ["ModifiedBar"] = "#FAB387", ["DeletedBar"] = "#EBA0AC", ["InsertedBar"] = "#A6E3A1",
-        ["SyntaxKeyword"] = "#89B4FA", ["SyntaxString"] = "#F9E2AF", ["SyntaxComment"] = "#6C7086",
+        ["SyntaxKeyword"] = "#89B4FA", ["SyntaxString"] = "#F9E2AF", ["SyntaxComment"] = "#9399B2",
         ["SyntaxNumber"] = "#F5C2E7", ["SyntaxType"] = "#94E2D5",
         ["Gutter"] = "#252535", ["Caret"] = "#89B4FA",
     };

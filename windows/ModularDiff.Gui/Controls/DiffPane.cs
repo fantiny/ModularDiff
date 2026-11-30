@@ -352,8 +352,10 @@ public sealed partial class DiffPane : FrameworkElement, IScrollInfo
         try
         {
             foreach (Match match in Syntax.Matches(text))
-                formatted.SetForegroundBrush(match.Value.StartsWith("//", StringComparison.Ordinal) ? Brush("#6A8473")
-                    : match.Value.StartsWith('"') ? Brush("#98632C") : Brush("#2E60AA"), match.Index, match.Length);
+                // The theme's colours, as the plugin highlighter above uses them — these were three hard-coded light colours,
+                // so the built-in highlighting never followed the dark theme (and went stale when the theme files changed).
+                formatted.SetForegroundBrush(match.Value.StartsWith("//", StringComparison.Ordinal) ? Theme.SyntaxComment
+                    : match.Value.StartsWith('"') ? Theme.SyntaxString : Theme.SyntaxKeyword, match.Index, match.Length);
         }
         catch (RegexMatchTimeoutException) { /* Highlighting is optional; content still renders. */ }
     }
