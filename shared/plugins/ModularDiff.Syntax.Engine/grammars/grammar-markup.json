@@ -22,7 +22,7 @@
       "priority": 1
     },
     {
-      "pattern": "(\"[^\"]*\")",
+      "pattern": "\"(?:\\\\.|[^\"\\\\])*\"",
       "kind": "String",
       "priority": 2
     }
