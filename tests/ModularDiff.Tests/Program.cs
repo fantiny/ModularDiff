@@ -524,6 +524,34 @@ try
         return Task.CompletedTask;
     });
 
+    await Test("GrammarEngine: a language's first line is coloured as completely as its second", () =>
+    {
+        // 2026-11-30 实测(实机截图 + 量时):编译过的正则第一次真正执行要先把生成的代码编译成机器码(每条 2–12ms,
+        // C 系文法的第一行 45–65ms),被规则自己的 20ms 超时打断 —— .js 第一行 1 个 token,之后 3 个;.cpp 2 个,之后 7 个。
+        // 首帧因此缺颜色,下一次重绘才有。
+        var type = catalog.GetAll<ISyntaxGrammar>().First(g => g.Extensions.Contains(".cs")).GetType();
+        var engine = Activator.CreateInstance(type)!;   // a fresh instance: its rules have never run
+        var grammar = (ISyntaxGrammar)engine;
+        static (int, int, SyntaxTokenKind)[] Shape(IReadOnlyList<SyntaxToken> tokens) => tokens.Select(t => (t.Start, t.Length, t.Kind)).ToArray();
+        foreach (var (extension, line) in new[]
+                 {
+                     (".cs", "    public int Sum(int a, int b) => a + b; // add"), (".js", "function f(x) { return `value ${x}`; } // note"),
+                     (".cpp", "int main() { const char* s = \"x\"; return 0; } // c"), (".ts", "const n: number = 42; export default n;"),
+                     (".java", "public class A { private int x = 1; /* c */ }"), (".py", "def f(x: int) -> str: return f\"{x}\"  # comment"), (".json", "{\"name\": \"value\", \"n\": 12}"),
+                 })
+        {
+            var first = grammar.Tokenize(line, extension) ?? [];
+            var second = grammar.Tokenize(line, extension) ?? [];
+            Check(first.Count > 0 && Shape(first).SequenceEqual(Shape(second)),
+                $"{extension}: the first line must be tokenized as completely as the second ({first.Count} then {second.Count} tokens).");
+        }
+        // 同一文法的扩展共用一组编译好的规则(此前 13 个 C 系扩展各编译一份:164 个正则,其实只有 43 条规则)
+        var field = type.GetField("_compiled", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var compiled = (System.Collections.IDictionary)field.GetValue(engine)!;
+        Check(ReferenceEquals(compiled[".cs"], compiled[".ts"]) && ReferenceEquals(compiled[".cpp"], compiled[".h"]) && !ReferenceEquals(compiled[".cs"], compiled[".py"])
+            && compiled.Count == grammar.Extensions.Count, "the extensions of one grammar share their compiled rules; other grammars have their own");
+        return Task.CompletedTask;
+    });
     await Test("GrammarEngine loads grammar files and produces syntax tokens", async () =>
     {
         var grammars = catalog.GetAll<ISyntaxGrammar>();

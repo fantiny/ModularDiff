@@ -13,7 +13,21 @@ namespace ModularDiff.Syntax.Engine;
 /// skipped, so the host can surface an actionable warning to the user.</summary>
 public sealed class GrammarEngine : ISyntaxGrammar
 {
-    private readonly Dictionary<string, List<(Regex Pattern, SyntaxTokenKind Kind)>> _compiled = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>一个文法编译好的规则。同一文法的所有扩展共用同一组 —— 此前每个扩展各编译一份:164 个正则,其实只有 43 条规则。</summary>
+    private sealed class Compiled(List<(Regex Pattern, SyntaxTokenKind Kind)> rules)
+    {
+        public readonly List<(Regex Pattern, SyntaxTokenKind Kind)> Rules = rules;
+        /// <summary>这一组规则在进程里是不是已经真正匹配过一遍。编译过的正则第一次执行要先把生成的代码编译成机器码
+        /// (2026-11-30 实测:每条 2–12ms,一个 C 系扩展的第一行 45–65ms),会被规则自己的 20ms 超时打断 —— 首帧因此缺颜色
+        /// (.js 第一行 1 个 token,之后 3 个)。所以第一次用之前拿一条热身行把每条规则跑一遍;之后的超时才是真的遇到了坏输入。</summary>
+        public bool Warm;
+    }
+
+    /// <summary>热身行:字母、数字、引号串、行注释与块注释、标签、括号和运算符都有一点 —— 让每条规则走过的分支尽量多
+    /// (编译过的正则是按方法编译的,跑不到的方法不会被编译)。</summary>
+    private const string WarmUpLine = "a_b 12.3e4 \"str\" 'c' // line /* block */ <t a=\"b\"> {x} [y] (z) = + - * / # @ ~ $ % ^ & | ! ? : ; , .";
+
+    private readonly Dictionary<string, Compiled> _compiled = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _languageNames = new(StringComparer.OrdinalIgnoreCase);
 
     public string Id => "syntax-engine";
@@ -63,26 +77,33 @@ public sealed class GrammarEngine : ISyntaxGrammar
             int priority = rule.TryGetProperty("priority", out var p) && p.ValueKind == JsonValueKind.Number ? p.GetInt32() : 5;
             if (!Enum.TryParse<SyntaxTokenKind>(kindStr, true, out var kind))
                 throw new KeyNotFoundException($"rules[].kind '{kindStr}' 不是有效的 SyntaxTokenKind");
-            _ = new Regex(pattern, RegexOptions.Compiled, TimeSpan.FromMilliseconds(50)); // fail fast on bad escapes
             rules.Add((priority, pattern, kind));
         }
+        // 编译就在这里做:坏的模式在这一步抛出来,整份文法一条也不提交(见调用处的逐文件隔离)。
+        var set = new Compiled(rules.OrderBy(r => r.Priority).Select(r => (new Regex(r.Pattern, RegexOptions.Compiled, TimeSpan.FromMilliseconds(20)), r.Kind)).ToList());
         foreach (string extension in extensions)
         {
             _languageNames[extension] = language;
-            var compiled = new List<(Regex, SyntaxTokenKind)>();
-            foreach (var (priority, pattern, kind) in rules.OrderBy(r => r.Priority))
-                compiled.Add((new Regex(pattern, RegexOptions.Compiled, TimeSpan.FromMilliseconds(20)), kind));
-            _compiled[extension] = compiled;
+            _compiled[extension] = set;
         }
+    }
+
+    private static void Warm(Compiled set)
+    {
+        foreach (var (pattern, _) in set.Rules)
+            try { _ = pattern.IsMatch(WarmUpLine); }
+            catch (RegexMatchTimeoutException) { }   // 连热身行都超时的规则是坏规则:留给 Tokenize 里的超时保护
+        set.Warm = true;
     }
 
     public IReadOnlyList<SyntaxToken>? Tokenize(string line, string extension)
     {
         if (line.Length == 0 || line.Length > 8192) return [];
         if (!_compiled.TryGetValue(extension, out var rules)) return null;
+        if (!rules.Warm) Warm(rules);
         var claimed = new bool[line.Length];
         var tokens = new List<SyntaxToken>();
-        foreach (var (pattern, kind) in rules)
+        foreach (var (pattern, kind) in rules.Rules)
             try
             {
                 foreach (Match match in pattern.Matches(line))
