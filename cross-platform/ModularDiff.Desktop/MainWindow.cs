@@ -793,7 +793,8 @@ public sealed partial class MainWindow : Window
         bool tall = _rows.Wrap && _rows.VisualLinesOf(index, left) <= AlignedRowsView.MostLinesForATallEditor;
         _rows.HiddenCell = _rows.Wrap && !tall ? (index, left) : null;
         _cellEditor.TextWrapping = tall ? TextWrapping.Wrap : TextWrapping.NoWrap;
-        _cellEditor.Width = rect.Width; _cellEditor.Height = tall ? rect.Height : AlignedRowsView.RowHeight;
+        // 折行时编辑框不占行尾标记的位置:一行排得下的字符数和视图折行时一样,进编辑模式长行不重排(2026-11-30 实机截图:此前每行多排六七个)。
+        _cellEditor.Width = tall ? rect.Width - AlignedRowsView.MarkerWidth : rect.Width; _cellEditor.Height = tall ? rect.Height : AlignedRowsView.RowHeight;
         Canvas.SetLeft(_cellEditor, rect.X); Canvas.SetTop(_cellEditor, rect.Y);
         _cellEditor.IsVisible = true;
         _cellEditor.Focus(); _cellEditor.CaretIndex = _cellEditor.Text.Length;

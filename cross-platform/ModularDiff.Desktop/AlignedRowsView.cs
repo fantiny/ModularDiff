@@ -17,7 +17,9 @@ public sealed class AlignedRowsView : Control, Avalonia.Rendering.ICustomHitTest
     /// <summary>整个控件的范围之内都算点中了它。渲染器的命中测试是按画了什么逐笔判定的:没有底色的行(两侧相等的行)只有压在字形上才点得到,
     /// 于是点行号列选不中、拖选断掉、空白处右键没有菜单 —— 自 11-10 改成自绘以来一直如此。</summary>
     bool Avalonia.Rendering.ICustomHitTest.HitTest(Point point) => Bounds.Contains(point);
-    private const double NumberWidth = 46, TextSize = 13, MarkerWidth = 54;
+    private const double NumberWidth = 46, TextSize = 13;
+    /// <summary>每行右端给行尾标记(⏎CRLF)留的地方;折行时文字不排进这里,就地编辑框也不占 —— 编辑框一行排得下同样多的字符。</summary>
+    internal const double MarkerWidth = 54;
     private static readonly FontFamily Mono = new("Cascadia Code,Menlo,DejaVu Sans Mono,monospace");
     private static readonly Typeface Typeface = new(Mono);
 

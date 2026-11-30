@@ -69,6 +69,32 @@ internal static class WrapTests
         return (buffer[0], buffer[1], buffer[2], buffer[3]);
     }
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
+    /// <summary>一个控件的范围内,每一行文字的墨迹:最左、最右的墨点(相对控件)。一帧里量完。</summary>
+    private static (double First, double Last)[] InkLines(Window window, Control control)
+    {
+        window.UpdateLayout();
+        var origin = control.TranslatePoint(new Point(0, 0), window)!.Value; var size = control.Bounds.Size;
+        using var frame = window.CaptureRenderedFrame();
+        int w = (int)size.Width, h = (int)size.Height;
+        var buffer = new byte[w * h * 4]; var pinned = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+        try { frame!.CopyPixels(new PixelRect((int)origin.X, (int)origin.Y, w, h), pinned.AddrOfPinnedObject(), buffer.Length, w * 4); }
+        finally { pinned.Free(); }
+        var lines = new List<(double, double)>(); int start = -1, first = -1, last = -1;
+        void Flush() { if (start >= 0) lines.Add((first, last)); start = -1; }
+        for (int y = 0; y < h; y++)
+        {
+            int rowFirst = -1, rowLast = -1;
+            for (int x = 0; x < w; x++)
+            {
+                int i = (y * w + x) * 4;
+                if (buffer[i] < 110 && buffer[i + 1] < 120 && buffer[i + 2] < 140) { if (rowFirst < 0) rowFirst = x; rowLast = x; }   // the ink colour, not the blue focus border
+            }
+            if (rowFirst >= 0) { if (start < 0) { start = y; first = rowFirst; last = rowLast; } else last = rowLast; }
+            else Flush();
+        }
+        Flush();
+        return lines.ToArray();
+    }
     private static Point InWindow(AlignedRowsView view, Window window, double x, double y) => view.TranslatePoint(new Point(x, y), window)!.Value;
     private static bool IsInk((byte R, byte G, byte B, byte A) pixel) => pixel.R < 140 && pixel.G < 140 && pixel.B < 170;   // the dark text colour, not any row tint
 
@@ -168,8 +194,26 @@ internal static class WrapTests
             pair.BeginEditRow(1, true);
             var editor = pair.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "CellEditor" && t.IsVisible);
             Pump(pair, 150);
-            check(editor.Bounds.Height == lines[1] * 22 && editor.TextWrapping == TextWrapping.Wrap && editor.Bounds.Width == view.CellRect(1, true).Width,
+            check(editor.Bounds.Height == lines[1] * 22 && editor.TextWrapping == TextWrapping.Wrap,
                 $"the cell editor is as high as its row and wraps its text (height {editor.Bounds.Height}, {editor.TextWrapping})");
+            // 编辑框折在视图折的地方:一行排得下同样多的字符 —— 行尾标记的位置留给视图,编辑框不去占。
+            // 2026-11-30 实机截图:编辑框每行比视图多排六七个字符,一进编辑模式长行就重排。
+            // (带空格的文字例外:文本框按词折,视图按列折 —— 那是文本框的天性,这里只保证"一行排得下一样多"。)
+            string foldLeft = Path.Combine(root, "fold-L.txt"), foldRight = Path.Combine(root, "fold-R.txt");
+            File.WriteAllText(foldLeft, "head\n" + X(135) + "\nshort\n"); File.WriteAllText(foldRight, "head\n" + X(135) + "\nshort\n");
+            var folding = Open(pluginsPath, foldLeft, foldRight, check, ["--wrap"], "file compare with a line that folds twice");
+            var foldingView = View(folding);
+            check(foldingView.WrapColumns == c && foldingView.VisualLinesOf(1, true) == 3, $"the 135-character line folds into three visual lines at {c} columns ({foldingView.WrapColumns} columns, {foldingView.VisualLinesOf(1, true)} lines)");
+            folding.BeginEditRow(1, true);
+            var foldEditor = folding.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "CellEditor" && t.IsVisible);
+            Pump(folding, 150);
+            check(Math.Floor(foldEditor.Bounds.Width / foldingView.CharacterWidth) == foldingView.WrapColumns,
+                $"the editor is as wide as the view's text: it holds as many characters per line as the view folds at ({foldEditor.Bounds.Width} px = {foldEditor.Bounds.Width / foldingView.CharacterWidth:0.0} characters; the view folds at {foldingView.WrapColumns})");
+            // 折在哪几个字符之后:看像素。三行文字,第三行只有剩下的 7 个字符那么宽(按 71 个字符折的话只有两行)。
+            var ink = InkLines(folding, foldEditor); double cw = foldingView.CharacterWidth;
+            check(ink.Length == 3 && ink[2].Last < 8 * cw && ink[1].Last > 63 * cw,
+                $"… and folds after the same characters: three lines of text in the editor, the third as long as the {135 - 2 * c} characters left over ({ink.Length} lines; last x of each: {string.Join(", ", ink.Select(line => line.Last.ToString("0")))}; a character is {cw:0.0} px)");
+            folding.Close();
             HeadlessWindowExtensions.KeyPressQwerty(pair, PhysicalKey.Escape, RawInputModifiers.None); HeadlessWindowExtensions.KeyReleaseQwerty(pair, PhysicalKey.Escape, RawInputModifiers.None); Pump(pair, 100);
 
             // 两侧不一样长的一行(右侧就地改短):两侧同高 —— 取较高的那一侧
