@@ -82,7 +82,8 @@ public static class Palette
     /// <summary>主题切换通知(视图等自绘控件借此触发重绘)。</summary>
     public static event Action? Changed;
 
-    private static IBrush Get(string key) => _colors.TryGetValue(key, out var brush) ? brush : Parse("#253041");
+    /// <summary>按键取颜色(主题文件里的键名)。缺的键退回墨色。测试按它核对整套主题的对比度。</summary>
+    internal static IBrush Get(string key) => _colors.TryGetValue(key, out var brush) ? brush : Parse("#253041");
     private static IBrush Parse(string hex) => new SolidColorBrush(Color.Parse(hex));   // 无效颜色抛 FormatException,由加载诊断捕获
 
     private static void LoadTheme(string path)
@@ -135,7 +136,7 @@ public static class Palette
         ["Ink"] = "#253041", ["Muted"] = "#8793A4", ["DiffGhost"] = "#F2F4F7",
         ["DiffDeleted"] = "#FFF0F0", ["DiffInserted"] = "#ECF7EF", ["DiffModified"] = "#FFF0E9", ["DiffSelected"] = "#D9E8FF",
         ["ChangedBackground"] = "#FFD4BC", ["Accent"] = "#8AB4FF",
-        ["SyntaxKeyword"] = "#0550AE", ["SyntaxString"] = "#A31515", ["SyntaxComment"] = "#6A9955",
+        ["SyntaxKeyword"] = "#0550AE", ["SyntaxString"] = "#A31515", ["SyntaxComment"] = "#5E7A69",
         ["SyntaxNumber"] = "#098658", ["SyntaxType"] = "#952DA1",
     };
     private static Dictionary<string, string> BuiltInDark() => new()
@@ -143,7 +144,7 @@ public static class Palette
         ["Ink"] = "#C9D1D9", ["Muted"] = "#6E7681", ["DiffGhost"] = "#161B22",
         ["DiffDeleted"] = "#3D2020", ["DiffInserted"] = "#1B2B20", ["DiffModified"] = "#3B2E20", ["DiffSelected"] = "#2C4059",
         ["ChangedBackground"] = "#7A4B2E", ["Accent"] = "#58A6FF",
-        ["SyntaxKeyword"] = "#FF7B72", ["SyntaxString"] = "#A5D6FF", ["SyntaxComment"] = "#7D8590",
+        ["SyntaxKeyword"] = "#FF7B72", ["SyntaxString"] = "#A5D6FF", ["SyntaxComment"] = "#9399B2",
         ["SyntaxNumber"] = "#79C0FF", ["SyntaxType"] = "#D2A8FF",
     };
 }

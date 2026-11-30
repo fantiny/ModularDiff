@@ -342,6 +342,24 @@ try
         string darkModified = ModularDiff.Desktop.Palette.Modified.ToString() ?? "";
         Check(darkModified.Contains("4A4A38", StringComparison.OrdinalIgnoreCase), $"dark palette colors come from theme-dark.json (got {darkModified})");
         Check(settingsPath.StartsWith(privateData, StringComparison.Ordinal) && File.Exists(settingsPath), "theme persisted to settings.json inside the private data directory");
+        // 对比度守卫(2026-11-30 实机截图看出):深色主题的注释色 #6C7086 压在被改动的行的底色上只有 1.8–2.5:1 —— 被删掉 / 插入的注释行
+        // 几乎看不见。每一种着色的前景,在它可能压上去的每一种底色上都不低于 3:1(WCAG 对大字与界面元素的下限),两套主题都是。
+        static double Channel(byte value) { double s = value / 255.0; return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4); }
+        static double Luminance(Avalonia.Media.Color c) => 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+        static double Contrast(Avalonia.Media.Color a, Avalonia.Media.Color b) { double x = Luminance(a), y = Luminance(b); return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05); }
+        static Avalonia.Media.Color Of(Avalonia.Media.IBrush brush) => ((Avalonia.Media.ISolidColorBrush)brush).Color;
+        foreach (string theme in new[] { "Light", "Dark" })
+        {
+            ModularDiff.Desktop.Palette.Apply(theme);
+            var lows = new List<string>();
+            foreach (var foreground in new[] { "Ink", "SyntaxKeyword", "SyntaxString", "SyntaxComment", "SyntaxNumber", "SyntaxType" })
+                foreach (var background in new[] { "WindowBackground", "DiffDeleted", "DiffInserted", "DiffModified", "DiffGhost", "ChangedBackground", "DiffSelected" })
+                {
+                    double ratio = Contrast(Of(ModularDiff.Desktop.Palette.Get(foreground)), Of(ModularDiff.Desktop.Palette.Get(background)));
+                    if (ratio < 3) lows.Add($"{foreground} on {background} {ratio:0.00}");
+                }
+            Check(lows.Count == 0, $"{theme}: every colouring stays legible on every row background, 3:1 at the least (below: {string.Join(", ", lows)})");
+        }
     }
     finally { ModularDiff.Desktop.Palette.SetDark(wasDark); }   // 还原:任何断言失败都不能把主题留在切换后的状态
     Dispatcher.UIThread.RunJobs(); syntaxWindow.UpdateLayout();

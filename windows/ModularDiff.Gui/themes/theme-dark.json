@@ -8,7 +8,7 @@
     "DiffGhost": "#333344", "DiffSelected": "#3B4A6B",
     "ChangedText": "#F38BA8", "ChangedBackground": "#5B3A48",
     "ModifiedBar": "#FAB387", "DeletedBar": "#EBA0AC", "InsertedBar": "#A6E3A1",
-    "SyntaxKeyword": "#89B4FA", "SyntaxString": "#F9E2AF", "SyntaxComment": "#6C7086",
+    "SyntaxKeyword": "#89B4FA", "SyntaxString": "#F9E2AF", "SyntaxComment": "#9399B2",
     "SyntaxNumber": "#F5C2E7", "SyntaxType": "#94E2D5",
     "Gutter": "#252535", "Caret": "#89B4FA"
   }
