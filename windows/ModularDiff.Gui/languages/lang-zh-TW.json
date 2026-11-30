@@ -681,6 +681,7 @@
     "Myers · shortest edit script": "Myers · 最短編輯腳本",
     "No edit path found.": "找不到編輯路徑。",
     "No public IPlugin implementations found.": "找不到公開的 IPlugin 實作。",
+    "No plugin found in {0}: there is no plugin.json in it.": "目錄 {0} 裡沒有外掛：裡面沒有 plugin.json。",
     "Patience · unique-line anchors": "Patience · 唯一行錨點",
     "Pictures · png / jpeg / bmp / gif": "圖片 · png / jpeg / bmp / gif",
     "Plain text report": "純文字報告",

@@ -676,6 +676,7 @@
     "Myers · shortest edit script": "Myers · 最短编辑脚本",
     "No edit path found.": "未找到编辑路径。",
     "No public IPlugin implementations found.": "未找到公开的 IPlugin 实现。",
+    "No plugin found in {0}: there is no plugin.json in it.": "目录 {0} 里没有插件：里面没有 plugin.json。",
     "Patience · unique-line anchors": "Patience · 唯一行锚点",
     "Pictures · png / jpeg / bmp / gif": "图片 · png / jpeg / bmp / gif",
     "Plain text report": "纯文本报告",

@@ -396,6 +396,17 @@ try
         Check(loaded.Diagnostics.Count == 1 && loaded.Diagnostics[0].Contains("myers"), "Missing dependency was not reported.");
         return Task.CompletedTask;
     });
+    await Test("A plugins directory without one manifest is diagnosed, not silently empty", () =>
+    {
+        // 2026-11-30 实测:插件目录里的 plugin.json 被清掉之后,目录还在、dll 还在 —— Load 不报任何诊断,
+        // 之后的第一条错误是"插件 myers 不提供 IDiffAlgorithm",看不出插件根本没加载。
+        string root = Path.Combine(temp, "no-manifests"); Directory.CreateDirectory(Path.Combine(root, "Myers"));
+        File.WriteAllText(Path.Combine(root, "Myers", "Myers.dll"), "not an assembly");
+        using var loaded = PluginCatalog.Load(root);
+        Check(loaded.GetAll<IPlugin>().Count == 0 && loaded.Diagnostics.Count == 1 && loaded.Diagnostics[0].Contains("No plugin found in"),
+            $"An empty plugins directory must be diagnosed (got {loaded.Diagnostics.Count} diagnostics: {string.Join(" | ", loaded.Diagnostics)})");
+        return Task.CompletedTask;
+    });
     await Test("Presentation pairs similar replacement lines and preserves ghost rows", async () =>
     {
         var result = await Text("public string Version => \"1\";\n", "public int Multiply(int a, int b) => a * b;\n\npublic string Version => \"2\";\n");

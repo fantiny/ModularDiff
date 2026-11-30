@@ -22,9 +22,16 @@ public sealed class PluginCatalog : IPluginResolver, IDisposable
         // IgnoreInaccessible:单个 ACL 拒绝的子目录只跳过该目录,不再让整个插件发现以
         // UnauthorizedAccessException 失败、宿主零插件(2026-11 审查发现)。
         var enumeration = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true };
+        int manifests = 0;
         foreach (var manifest in Directory.EnumerateFiles(directory, "plugin.json", enumeration)
                      .Order(StringComparer.Ordinal))
+        {
+            manifests++;
             catalog.LoadPackage(manifest);
+        }
+        // 目录在、清单一个都没有(2026-11-30 实测:清单被清掉、dll 还在):要说出来。静悄悄的空目录之后,
+        // 第一条错误是"插件 X 不提供 Y",看不出插件根本没加载。
+        if (manifests == 0) catalog.Diagnostics.Add($"No plugin found in {directory}: there is no plugin.json in it.");
         catalog.ValidateDependencies();
         return catalog;
     }
