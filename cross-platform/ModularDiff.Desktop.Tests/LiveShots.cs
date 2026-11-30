@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -87,10 +88,28 @@ internal static class LiveShots
             {   // 锁屏时窗口服务器不给截(could not create image from window;显示器休眠时更是连窗口都开不了,-6661)。
                 // 退一步:把窗口内容画进一张位图 —— 真平台后端、真字体(表情还是文本字形、字体回退都和屏幕上一样),
                 // 只是没有标题栏、不经窗口服务器合成。文件名后加 .rendered,一眼看得出不是屏幕截图。
-                if (window.Content is not Control content) throw new IOException($"screencapture could not take {name} (exit {process?.ExitCode}) and the window has no content to render");
-                var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize((int)Math.Ceiling(content.Bounds.Width), (int)Math.Ceiling(content.Bounds.Height)), new Vector(96, 96));
-                bitmap.Render(content);
-                bitmap.Save(Path.Combine(output, Path.GetFileNameWithoutExtension(name) + ".rendered.png"));
+                // 画的是窗口的视觉层根(客户区,从 (0,0) 起)而不是 window.Content:后者在窗口里有 10 的边距,按它画出来的图错位 22 像素。
+                // 窗口底色画在 TopLevel 上、不在这棵树里:渲完是透明的,这里按窗口底色压平,不然浅色主题的字在黑色背景上看不见。
+                if (window.GetVisualChildren().FirstOrDefault() is not Visual root) throw new IOException($"screencapture could not take {name} (exit {process?.ExitCode}) and the window has nothing to render");
+                window.UpdateLayout();
+                using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize((int)Math.Ceiling(root.Bounds.Width), (int)Math.Ceiling(root.Bounds.Height)), new Vector(96, 96));
+                bitmap.Render(root);
+                var size = bitmap.PixelSize; var pixels = new byte[size.Width * size.Height * 4];
+                var pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+                try { bitmap.CopyPixels(new PixelRect(size), pinned.AddrOfPinnedObject(), pixels.Length, size.Width * 4); }
+                finally { pinned.Free(); }
+                var background = window.Background is Avalonia.Media.ISolidColorBrush solid ? solid.Color : Avalonia.Media.Colors.White;   // 像素是预乘 alpha 的:直接加上底色乘以透明度
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    int transparent = 255 - pixels[i + 3];
+                    pixels[i] = (byte)Math.Min(255, pixels[i] + background.R * transparent / 255);
+                    pixels[i + 1] = (byte)Math.Min(255, pixels[i + 1] + background.G * transparent / 255);
+                    pixels[i + 2] = (byte)Math.Min(255, pixels[i + 2] + background.B * transparent / 255);
+                    pixels[i + 3] = 255;
+                }
+                using var flattened = new Avalonia.Media.Imaging.WriteableBitmap(size, new Vector(96, 96));
+                using (var locked = flattened.Lock()) System.Runtime.InteropServices.Marshal.Copy(pixels, 0, locked.Address, pixels.Length);
+                flattened.Save(Path.Combine(output, Path.GetFileNameWithoutExtension(name) + ".rendered.png"));
                 how = $"RENDERED (screencapture exit {process?.ExitCode})";
             }
             Console.WriteLine($"shot {name}: {how}; window {window.Position.X},{window.Position.Y}, {window.Bounds.Width}x{window.Bounds.Height}, rows {window.GetVisualDescendants().OfType<AlignedRowsView>().FirstOrDefault()?.RowCount}, status '{window.StatusText}'");
