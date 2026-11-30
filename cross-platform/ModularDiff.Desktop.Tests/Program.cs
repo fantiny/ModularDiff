@@ -35,7 +35,10 @@ void Check(bool ok, string message) { if (!ok) throw new Exception(message); Con
 // 机器上保存的语言偏好一旦不同,用例就会以 "Sequence contains no matching element" 的面目随机失败。
 T ById<T>(Visual root, string id) where T : Control =>
     root.GetVisualDescendants().OfType<T>().Single(control => AutomationProperties.GetAutomationId(control) == id);
-Check(plugins.Diagnostics.Count == 0, "plugin load");
+// 目录里一个插件都没有时 Load 不报任何错(2026-11-30 实测:测试用的插件目录被清掉了 plugin.json,dll 还在),
+// 套件要跑到第一次比较才以"插件 myers 不提供 IDiffAlgorithm"失败。这里当场数清楚。
+Check(plugins.Diagnostics.Count == 0 && plugins.GetAll<IPlugin>().Count >= 16 && plugins.GetAll<IDiffAlgorithm>().Count >= 2,
+    $"plugin load: every plugin from the given directory, two diff algorithms among them ({plugins.GetAll<IPlugin>().Count} plugins; {string.Join(" | ", plugins.Diagnostics.Take(3))})");
 Check(string.Equals(AppPaths.DataDirectory, privateData, StringComparison.Ordinal)
       && SessionStore.DefaultPath.StartsWith(privateData, StringComparison.Ordinal)
       && Path.Combine(AppPaths.DataDirectory, "Settings.json").StartsWith(privateData, StringComparison.Ordinal)

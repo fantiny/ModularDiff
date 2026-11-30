@@ -11,7 +11,7 @@ using ModularDiff.Desktop;
 /// <summary>实机模式(dotnet run --project ModularDiff.Desktop.Tests -c Release -- --live <插件目录> <输出目录>):用真实的平台后端开真实窗口,
 /// 按脚本做几个动作,每个状态调用系统的 screencapture 截一张图。无头套件验证的是逻辑和布局;这里多出来的是真窗口、真渲染器、
 /// 真字体、真窗口服务器 —— -6661 那类问题,以及焦点、缩放、字体回退引起的偏差,只有这里看得见。
-/// 只在显示器醒着、有人在机器旁时手动跑;不进套件。和套件一样:持久化位置全部重定向到私有目录,绝不碰用户的真实数据。
+/// 只在显示器醒着时跑(用户不在机器旁也行:窗口不抢焦点,截图按窗口编号截,拍不到别的窗口);不进套件。和套件一样:持久化位置全部重定向到私有目录,绝不碰用户的真实数据。
 /// 系统不允许本进程发合成按键(需要辅助功能权限),所以动作走进程内的入口,与界面测试用的是同一批。</summary>
 internal static class LiveShots
 {
@@ -31,6 +31,19 @@ internal static class LiveShots
             finally { stop.Cancel(); }
         });
         Dispatcher.UIThread.MainLoop(stop.Token);   // the platform's own loop: windows come up and render through it
+    }
+
+    [System.Runtime.InteropServices.DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "sel_registerName")]
+    private static extern IntPtr Selector(string name);
+    [System.Runtime.InteropServices.DllImport("/usr/lib/libobjc.A.dylib", EntryPoint = "objc_msgSend")]
+    private static extern IntPtr Send(IntPtr receiver, IntPtr selector);
+
+    /// <summary>窗口在窗口服务器那里的编号。macOS 上 Avalonia 给的平台句柄就是 NSWindow(AvnWindow),直接问它 windowNumber。</summary>
+    private static long WindowNumber(Window window)
+    {
+        nint nsWindow = window.TryGetPlatformHandle()?.Handle ?? 0;
+        if (nsWindow == 0) throw new InvalidOperationException("the window has no platform handle");
+        return Send(nsWindow, Selector("windowNumber")).ToInt64();
     }
 
     private static async Task Scenario(string pluginsPath, string output)
@@ -61,15 +74,15 @@ internal static class LiveShots
         void Shot(MainWindow window, string name)
         {
             window.UpdateLayout();
-            // The whole frame — the title bar above the client area (28 points on macOS) included — and a little of the desktop around it.
-            // window.Position is the frame's top-left, not the client area's.
-            var position = window.Position; var size = window.Bounds.Size;
+            // 按窗口编号截这一个窗口,不带阴影:截到的只会是它自己。按屏幕区域截的话,窗口在别的窗口后面时
+            // 拍到的是前面那个 —— 用户正在用的窗口(2026-11-30 实测:拍到了别人的设置页)。
             var capture = new ProcessStartInfo("screencapture") { UseShellExecute = false };
-            foreach (var argument in new[] { "-x", "-R", $"{position.X - 6},{position.Y - 6},{(int)Math.Ceiling(size.Width) + 12},{(int)Math.Ceiling(size.Height) + 40}", Path.Combine(output, name) })
+            foreach (var argument in new[] { "-x", "-o", "-l", WindowNumber(window).ToString(), Path.Combine(output, name) })
                 capture.ArgumentList.Add(argument);
             using var process = Process.Start(capture);
             process?.WaitForExit();
-            Console.WriteLine($"shot {name}: window at {position.X},{position.Y}, {size.Width}x{size.Height}, rows {window.GetVisualDescendants().OfType<AlignedRowsView>().FirstOrDefault()?.RowCount}, status '{window.StatusText}'");
+            if (process?.ExitCode != 0) throw new IOException($"screencapture could not take {name} (exit {process?.ExitCode}) — the display may be asleep");
+            Console.WriteLine($"shot {name}: window {window.Position.X},{window.Position.Y}, {window.Bounds.Width}x{window.Bounds.Height}, rows {window.GetVisualDescendants().OfType<AlignedRowsView>().FirstOrDefault()?.RowCount}, status '{window.StatusText}'");
         }
 
         // 1 打开即比较。
