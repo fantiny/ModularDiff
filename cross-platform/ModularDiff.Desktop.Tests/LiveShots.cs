@@ -11,7 +11,8 @@ using ModularDiff.Desktop;
 /// <summary>实机模式(dotnet run --project ModularDiff.Desktop.Tests -c Release -- --live <插件目录> <输出目录>):用真实的平台后端开真实窗口,
 /// 按脚本做几个动作,每个状态调用系统的 screencapture 截一张图。无头套件验证的是逻辑和布局;这里多出来的是真窗口、真渲染器、
 /// 真字体、真窗口服务器 —— -6661 那类问题,以及焦点、缩放、字体回退引起的偏差,只有这里看得见。
-/// 只在显示器醒着时跑(用户不在机器旁也行:窗口不抢焦点,截图按窗口编号截,拍不到别的窗口);不进套件。和套件一样:持久化位置全部重定向到私有目录,绝不碰用户的真实数据。
+/// 只在显示器醒着时跑(用户不在机器旁也行:窗口不抢焦点,截图按窗口编号截,拍不到别的窗口);锁屏时窗口服务器不让截,
+/// 就退成把窗口内容画进位图(真平台、真字体,没有标题栏;文件名带 .rendered);不进套件。和套件一样:持久化位置全部重定向到私有目录,绝不碰用户的真实数据。
 /// 系统不允许本进程发合成按键(需要辅助功能权限),所以动作走进程内的入口,与界面测试用的是同一批。</summary>
 internal static class LiveShots
 {
@@ -81,8 +82,18 @@ internal static class LiveShots
                 capture.ArgumentList.Add(argument);
             using var process = Process.Start(capture);
             process?.WaitForExit();
-            if (process?.ExitCode != 0) throw new IOException($"screencapture could not take {name} (exit {process?.ExitCode}) — the display may be asleep");
-            Console.WriteLine($"shot {name}: window {window.Position.X},{window.Position.Y}, {window.Bounds.Width}x{window.Bounds.Height}, rows {window.GetVisualDescendants().OfType<AlignedRowsView>().FirstOrDefault()?.RowCount}, status '{window.StatusText}'");
+            string how = "captured";
+            if (process?.ExitCode != 0)
+            {   // 锁屏时窗口服务器不给截(could not create image from window;显示器休眠时更是连窗口都开不了,-6661)。
+                // 退一步:把窗口内容画进一张位图 —— 真平台后端、真字体(表情还是文本字形、字体回退都和屏幕上一样),
+                // 只是没有标题栏、不经窗口服务器合成。文件名后加 .rendered,一眼看得出不是屏幕截图。
+                if (window.Content is not Control content) throw new IOException($"screencapture could not take {name} (exit {process?.ExitCode}) and the window has no content to render");
+                var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize((int)Math.Ceiling(content.Bounds.Width), (int)Math.Ceiling(content.Bounds.Height)), new Vector(96, 96));
+                bitmap.Render(content);
+                bitmap.Save(Path.Combine(output, Path.GetFileNameWithoutExtension(name) + ".rendered.png"));
+                how = $"RENDERED (screencapture exit {process?.ExitCode})";
+            }
+            Console.WriteLine($"shot {name}: {how}; window {window.Position.X},{window.Position.Y}, {window.Bounds.Width}x{window.Bounds.Height}, rows {window.GetVisualDescendants().OfType<AlignedRowsView>().FirstOrDefault()?.RowCount}, status '{window.StatusText}'");
         }
 
         // 1 打开即比较。
