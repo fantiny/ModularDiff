@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ModularDiff.Comparison.Tables;
 using ModularDiff.Contracts;
 using ModularDiff.Core;
@@ -550,17 +551,40 @@ try
         var compiled = (System.Collections.IDictionary)field.GetValue(engine)!;
         Check(ReferenceEquals(compiled[".cs"], compiled[".ts"]) && ReferenceEquals(compiled[".cpp"], compiled[".h"]) && !ReferenceEquals(compiled[".cs"], compiled[".py"])
             && compiled.Count == grammar.Extensions.Count, "the extensions of one grammar share their compiled rules; other grammars have their own");
-        // 机制(上一条断言在机器快的时候没有修复也能过:编译够快就不超时):规则组用过一次才是热的,没用的文法是冷的。
-        // 热身是不是真的执行了规则,只能从"第一次要跑它"之外的地方看 —— 所以看状态,而不是看时间。
-        static bool IsWarm(object set) => (bool)set.GetType().GetField("Warm")!.GetValue(set)!;
+        // 规则用哪种匹配器(2026-11-30 实测):编译过的正则第一次匹配一条"能匹配"的行,要先把生成的代码编译成机器码 —— 15–50ms;
+        // 只匹配不中的行不会触发(所以拿一行热身文字预热没用,试过)。这比规则自带的 20ms 超时还长,首帧因此缺颜色 —— 上面那条断言
+        // 在机器快的时候才有救。能走线性时间引擎的规则都走它(43 条里 40 条):不会灾难性回溯,所以不需要超时,也没有那回事。
+        // 带环视的三条那个引擎不支持:仍是编译版 + 20ms 超时,模式很小,第一次匹配约 1ms。
+        static (string Pattern, RegexOptions Options, TimeSpan Timeout)[] Matchers(System.Collections.IDictionary compiled, string extension)
+        {
+            object set = compiled[extension]!;
+            return ((System.Collections.IEnumerable)set.GetType().GetField("Rules")!.GetValue(set)!).Cast<object>()
+                .Select(rule => ((Regex Pattern, SyntaxTokenKind Kind))rule).Select(rule => (rule.Pattern.ToString(), rule.Pattern.Options, rule.Pattern.MatchTimeout)).ToArray();
+        }
+        var ofCs = Matchers(compiled, ".cs");
+        Check(ofCs.Length > 0 && ofCs.All(rule => rule.Options.HasFlag(RegexOptions.NonBacktracking) && rule.Timeout == Regex.InfiniteMatchTimeout),
+            "a rule the linear-time engine can take is compiled for it, with no timeout (C-family: " + string.Join(", ", ofCs.Select(rule => $"{rule.Options} {rule.Timeout.TotalMilliseconds}ms")) + ")");
+        var ofPy = Matchers(compiled, ".py");
+        Check(ofPy.Count(rule => rule.Options.HasFlag(RegexOptions.Compiled) && rule.Timeout == TimeSpan.FromMilliseconds(20)) == 1 && ofPy.Count(rule => rule.Options.HasFlag(RegexOptions.NonBacktracking)) == ofPy.Length - 1,
+            "a rule with a lookaround keeps the compiled engine and its 20 ms timeout, and only that one (Python: " + string.Join(", ", ofPy.Select(rule => $"{rule.Options} {rule.Timeout.TotalMilliseconds}ms")) + ")");
+        var lookarounds = grammar.Extensions.SelectMany(extension => Matchers(compiled, extension)).Where(rule => rule.Options.HasFlag(RegexOptions.Compiled)).ToArray();
+        Check(lookarounds.Select(rule => rule.Pattern).Distinct().Count() == 3,
+            $"three rules in all need the compiled engine, whichever extensions share them (found {lookarounds.Select(rule => rule.Pattern).Distinct().Count()}): {string.Join(" | ", lookarounds.Select(rule => rule.Pattern).Distinct())}");
+        // 字符串里的转义引号:引号串不该到转义的引号就结束(2026-11-30 发现:Python / shell / YAML / CSS / 标记的字符串规则写的都是 [^"]*,
+        // "a\"b" 只亮到 \" 为止;C 系、JSON、Rust 早就认转义。标记语言整个标签算一个关键字,引号串轮不到字符串规则,不在此列)。
+        foreach (var (extension, line, expected) in new[]
+                 {
+                     (".py", "s = \"a\\\"b\" + 'c'", "\"a\\\"b\""), (".sh", "echo \"a\\\"b\" | grep 'c'", "\"a\\\"b\""),
+                     (".yaml", "key: \"a\\\"b\" # c'", "\"a\\\"b\""), (".css", "content: \"a\\\"b\"; color: red", "\"a\\\"b\""),
+                     (".json", "{\"k\": \"a\\\"b\"}", "\"a\\\"b\""), (".cs", "s = \"a\\\"b\";", "\"a\\\"b\""),
+                 })
+        {
+            var tokens = grammar.Tokenize(line, extension) ?? [];
+            int at = line.IndexOf(expected, StringComparison.Ordinal);
+            Check(tokens.Any(token => token.Kind == SyntaxTokenKind.String && token.Start == at && token.Length == expected.Length),
+                $"{extension}: a string with an escaped quote is one token ({string.Join(", ", tokens.Select(t => $"{t.Kind}@{t.Start}+{t.Length}"))}; wanted String@{at}+{expected.Length})");
+        }
         static string Show(IReadOnlyList<SyntaxToken> tokens) => string.Join(", ", tokens.Select(t => $"{t.Kind}@{t.Start}+{t.Length}"));
-        var fresh = (ISyntaxGrammar)Activator.CreateInstance(type)!;
-        var freshCompiled = (System.Collections.IDictionary)field.GetValue(fresh)!;
-        Check(!IsWarm(freshCompiled[".cs"]!) && !IsWarm(freshCompiled[".py"]!), "a fresh engine's rules are cold");
-        fresh.Tokenize("int x;", ".cs");
-        Check(IsWarm(freshCompiled[".cs"]!) && IsWarm(freshCompiled[".go"]!) && !IsWarm(freshCompiled[".py"]!), "a grammar's rules are warm once the grammar has tokenized a line; a grammar not used yet is still cold");
-        fresh.Tokenize("x = 1", ".py");
-        Check(IsWarm(freshCompiled[".py"]!), "… and warm after its own first line");
         // 优先级:注释先于关键字和字符串 —— 注释里的关键字是注释的一部分;字符串先于关键字 —— 字符串里的关键字是字符串的一部分。
         const string comment = "// public int value = \"str\" 12;";
         var onComment = grammar.Tokenize(comment, ".cs") ?? [];

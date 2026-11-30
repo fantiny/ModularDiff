@@ -17,15 +17,7 @@ public sealed class GrammarEngine : ISyntaxGrammar
     private sealed class Compiled(List<(Regex Pattern, SyntaxTokenKind Kind)> rules)
     {
         public readonly List<(Regex Pattern, SyntaxTokenKind Kind)> Rules = rules;
-        /// <summary>这一组规则在进程里是不是已经真正匹配过一遍。编译过的正则第一次执行要先把生成的代码编译成机器码
-        /// (2026-11-30 实测:每条 2–12ms,一个 C 系扩展的第一行 45–65ms),会被规则自己的 20ms 超时打断 —— 首帧因此缺颜色
-        /// (.js 第一行 1 个 token,之后 3 个)。所以第一次用之前拿一条热身行把每条规则跑一遍;之后的超时才是真的遇到了坏输入。</summary>
-        public bool Warm;
     }
-
-    /// <summary>热身行:字母、数字、引号串、行注释与块注释、标签、括号和运算符都有一点 —— 让每条规则走过的分支尽量多
-    /// (编译过的正则是按方法编译的,跑不到的方法不会被编译)。</summary>
-    private const string WarmUpLine = "a_b 12.3e4 \"str\" 'c' // line /* block */ <t a=\"b\"> {x} [y] (z) = + - * / # @ ~ $ % ^ & | ! ? : ; , .";
 
     private readonly Dictionary<string, Compiled> _compiled = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _languageNames = new(StringComparer.OrdinalIgnoreCase);
@@ -55,6 +47,19 @@ public sealed class GrammarEngine : ISyntaxGrammar
             }
     }
 
+    /// <summary>一条规则的匹配器。能走线性时间引擎的都走它(43 条里 40 条):它不会灾难性回溯,所以不需要超时;也没有
+    /// "第一次匹配才把生成的代码编译成机器码"那回事 —— 编译过的正则第一次匹配一条能匹配的行要 15–50ms(2026-11-30 实测;
+    /// 只匹配不中的行不会触发,所以拿一行热身文字预热没有用),比规则原先自带的 20ms 超时还长,首帧因此缺颜色。
+    /// 带环视的三条那个引擎不支持:仍是编译过的正则 + 20ms 超时 —— 模式很小,第一次匹配约 1ms;超时留给病态的输入。</summary>
+    private static Regex Compile(string pattern)
+    {
+        try { return new Regex(pattern, RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            return new Regex(pattern, RegexOptions.Compiled, TimeSpan.FromMilliseconds(20));
+        }
+    }
+
     private void Load(string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -80,7 +85,7 @@ public sealed class GrammarEngine : ISyntaxGrammar
             rules.Add((priority, pattern, kind));
         }
         // 编译就在这里做:坏的模式在这一步抛出来,整份文法一条也不提交(见调用处的逐文件隔离)。
-        var set = new Compiled(rules.OrderBy(r => r.Priority).Select(r => (new Regex(r.Pattern, RegexOptions.Compiled, TimeSpan.FromMilliseconds(20)), r.Kind)).ToList());
+        var set = new Compiled(rules.OrderBy(r => r.Priority).Select(r => (Compile(r.Pattern), r.Kind)).ToList());
         foreach (string extension in extensions)
         {
             _languageNames[extension] = language;
@@ -92,14 +97,6 @@ public sealed class GrammarEngine : ISyntaxGrammar
     {
         if (line.Length == 0 || line.Length > 8192) return [];
         if (!_compiled.TryGetValue(extension, out var rules)) return null;
-        // 这组规则第一次用:先拿热身行跑一遍(见 Compiled.Warm),走的是同一条匹配路径。热身时哪条规则超时都接着热下一条 ——
-        // 它超时是因为正在被编译,而编译已经开始了;真正的行不该再为这件事超时一次。
-        if (!rules.Warm) { Run(rules, WarmUpLine, warmUp: true); rules.Warm = true; }
-        return Run(rules, line, warmUp: false);
-    }
-
-    private static List<SyntaxToken> Run(Compiled rules, string line, bool warmUp)
-    {
         var claimed = new bool[line.Length];
         var tokens = new List<SyntaxToken>();
         foreach (var (pattern, kind) in rules.Rules)
@@ -115,7 +112,7 @@ public sealed class GrammarEngine : ISyntaxGrammar
                     tokens.Add(new(match.Index, match.Length, kind));
                 }
             }
-            catch (RegexMatchTimeoutException) { if (!warmUp) break; }
+            catch (RegexMatchTimeoutException) { break; }   // 只有带环视的那三条会走到这里:病态的输入,放弃这一行剩下的规则
         return tokens;
     }
 
