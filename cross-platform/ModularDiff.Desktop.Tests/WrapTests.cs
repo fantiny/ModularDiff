@@ -144,6 +144,8 @@ internal static class WrapTests
             view.Focus(); Pump(pair, 50);
             Press(pair, PhysicalKey.Z, RawInputModifiers.Alt);
             check(view.Wrap && WrapButton(pair).IsChecked == true, "⌥Z turns wrapping on, and the toolbar button shows it");
+            // 箭头后面跟着"文本样式"的选择符:macOS 上 ↩ 默认按表情画,同一个进程里先开的窗口是表情、后开的是单色字形(实机截图)。
+            check(WrapButton(pair).Content is "↩\uFE0E", $"the wrap button asks for the arrow's text style, so no window draws it as an emoji (shows '{WrapButton(pair).Content}')");
             int c = view.WrapColumns;
             check(c == columns, $"the view wraps at {columns} columns (does {c})");
             int[] lines = [1, Ceil(150, c), 1, Ceil(300, c), 1];

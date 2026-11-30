@@ -107,7 +107,9 @@ public sealed partial class MainWindow : Window
     private readonly Avalonia.Controls.Primitives.ToggleButton _ignoreCase = new() { Content = "Aa", MinWidth = 32, Padding = new Thickness(8, 4) };
     private readonly Avalonia.Controls.Primitives.ToggleButton _autoRealign = new() { Content = "⚡", MinWidth = 32, Padding = new Thickness(8, 4) };
     // 自动换行(⌥Z / ↩ / --wrap):与 WPF 的 WrapLines 同约定,默认关。
-    private readonly Avalonia.Controls.Primitives.ToggleButton _wrapButton = new() { Content = "↩", MinWidth = 32, Padding = new Thickness(8, 4) };
+    // ↩ 后面跟一个"文本样式"的选择符(U+FE0E):在 macOS 上这个箭头默认按表情画(蓝色的小方块),同一个进程里先开的窗口是表情、
+    // 后开的窗口又是单色字形(2026-11-30 实机截图);指明要文本样式,哪个窗口都画成单色的箭头。
+    private readonly Avalonia.Controls.Primitives.ToggleButton _wrapButton = new() { Content = "↩\uFE0E", MinWidth = 32, Padding = new Thickness(8, 4) };
     /// <summary>过长的行在视图宽度处折行显示。关着时在宽度处截断 —— 与原先一致。</summary>
     public bool Wrap { get => _rows.Wrap; set => _wrapButton.IsChecked = value; }
     /// <summary>自动换行的快捷键:⌥Z(与 WPF 的 Alt+Z 同键位);不带 ⌘/Ctrl,免得和撤销混在一起。</summary>
