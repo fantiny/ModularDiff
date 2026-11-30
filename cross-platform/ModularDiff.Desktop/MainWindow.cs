@@ -102,14 +102,17 @@ public sealed partial class MainWindow : Window
     // 报告导出:格式全部来自 IResultFormatter 插件(文本 / JSON / HTML)。下拉里显示的是插件名的译文,换语言时重建。
     private readonly ComboBox _formatBox = new() { Width = 150 };
     private IResultFormatter[] _formatters = [];
-    private readonly Avalonia.Controls.Primitives.ToggleButton _ignoreEol = new() { Content = "↵", MinWidth = 32, Padding = new Thickness(8, 4) };
-    private readonly Avalonia.Controls.Primitives.ToggleButton _ignoreWhitespace = new() { Content = "␣", MinWidth = 32, Padding = new Thickness(8, 4) };
+    private readonly Avalonia.Controls.Primitives.ToggleButton _ignoreEol = new() { Content = "↵", FontFamily = Symbols, MinWidth = 32, Padding = new Thickness(8, 4) };
+    private readonly Avalonia.Controls.Primitives.ToggleButton _ignoreWhitespace = new() { Content = "␣", FontFamily = Symbols, MinWidth = 32, Padding = new Thickness(8, 4) };
     private readonly Avalonia.Controls.Primitives.ToggleButton _ignoreCase = new() { Content = "Aa", MinWidth = 32, Padding = new Thickness(8, 4) };
-    private readonly Avalonia.Controls.Primitives.ToggleButton _autoRealign = new() { Content = "⚡", MinWidth = 32, Padding = new Thickness(8, 4) };
+    private readonly Avalonia.Controls.Primitives.ToggleButton _autoRealign = new() { Content = "⚡", FontFamily = Symbols, MinWidth = 32, Padding = new Thickness(8, 4) };
     // 自动换行(⌥Z / ↩ / --wrap):与 WPF 的 WrapLines 同约定,默认关。
-    // ↩ 后面跟一个"文本样式"的选择符(U+FE0E):在 macOS 上这个箭头默认按表情画(蓝色的小方块),同一个进程里先开的窗口是表情、
-    // 后开的窗口又是单色字形(2026-11-30 实机截图);指明要文本样式,哪个窗口都画成单色的箭头。
-    private readonly Avalonia.Controls.Primitives.ToggleButton _wrapButton = new() { Content = "↩\uFE0E", MinWidth = 32, Padding = new Thickness(8, 4) };
+    /// <summary>工具栏图标用的符号字体。不靠系统回退:macOS 上 ▶ ⚡ ↩ 都有表情版本,进程里第一个画出来的窗口拿到的是彩色的表情字形
+    /// (▶ 蓝、⚡ 黄、↩ 蓝),之后开的窗口才拿到单色字形 —— 同一个按钮两种样子(2026-11-30 实机截图)。在字符后面加 U+FE0E 没有用:
+    /// 回退是按单个字符找字体,不看变体选择符。Apple Symbols 在 macOS 上有这里用到的每一个单色符号(逐个核对过);
+    /// 只有 💾 和 🌙 不在里面 —— 它们本来就该是彩色的表情,照旧回退。</summary>
+    internal static readonly FontFamily Symbols = new("Apple Symbols,Segoe UI Symbol,DejaVu Sans,Noto Sans Symbols 2");
+    private readonly Avalonia.Controls.Primitives.ToggleButton _wrapButton = new() { Content = "↩", FontFamily = Symbols, MinWidth = 32, Padding = new Thickness(8, 4) };
     /// <summary>过长的行在视图宽度处折行显示。关着时在宽度处截断 —— 与原先一致。</summary>
     public bool Wrap { get => _rows.Wrap; set => _wrapButton.IsChecked = value; }
     /// <summary>自动换行的快捷键:⌥Z(与 WPF 的 Alt+Z 同键位);不带 ⌘/Ctrl,免得和撤销混在一起。</summary>
@@ -159,7 +162,7 @@ public sealed partial class MainWindow : Window
         _toolbar.Children.Add(LButton("⌗", "md_tip_format", FormatSide));
         _toolbar.Children.Add(LButton("◈", "md_tip_rules", EditRules));
         _toolbar.Children.Add(LButton("💾", "md_tip_session", () => Run(SaveSession)));
-        Button themeButton = new() { Content = Palette.IsDark ? "☀" : "🌙", MinWidth = 32, Padding = new Thickness(8, 4) };
+        Button themeButton = new() { Content = Palette.IsDark ? "☀" : "🌙", FontFamily = Symbols, MinWidth = 32, Padding = new Thickness(8, 4) };
         Tip(themeButton, "md_tip_theme");
         themeButton.Click += (_, _) =>
         {
@@ -863,7 +866,11 @@ public sealed partial class MainWindow : Window
     }
     private static Button Button(string icon, string tip, Action action)
     {
-        var button = new Button { Content = icon, MinWidth = 32, Padding = new Thickness(8, 4) }; ToolTip.SetTip(button, tip); button.Click += (_, _) => action(); return button;
+        // 全是符号字符(一两个,含表情的代理对)= 图标:用符号字体(见 Symbols);文字标题的按钮(对话框的"确定""取消")照旧。
+        bool symbol = icon.Length is >= 1 and <= 2 && icon.All(ch => ch >= '\u2000' && !char.IsLetter(ch));
+        var button = new Button { Content = icon, MinWidth = 32, Padding = new Thickness(8, 4) };
+        if (symbol) button.FontFamily = Symbols;
+        ToolTip.SetTip(button, tip); button.Click += (_, _) => action(); return button;
     }
     private Control PathPanel(TextBox path)
     {

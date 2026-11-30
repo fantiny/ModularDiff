@@ -363,6 +363,16 @@ try
     }
     finally { ModularDiff.Desktop.Palette.SetDark(wasDark); }   // 还原:任何断言失败都不能把主题留在切换后的状态
     Dispatcher.UIThread.RunJobs(); syntaxWindow.UpdateLayout();
+    // 图标按钮用符号字体,不靠系统回退(2026-11-30 实机截图:进程里第一个画出来的窗口,▶ ⚡ ↩ 拿到的是彩色表情字形,
+    // 之后开的窗口才是单色字形 —— 同一个按钮两种样子;加 U+FE0E 也没用,回退按单个字符找字体,不看变体选择符)。
+    var symbolFont = ModularDiff.Desktop.MainWindow.Symbols;
+    var iconButtons = syntaxWindow.GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+        .Where(button => button.Content is string text && text.Length is >= 1 and <= 2 && text.All(ch => ch >= '\u2000' && !char.IsLetter(ch))).ToArray();
+    Check(iconButtons.Length >= 12 && iconButtons.All(button => button.FontFamily == symbolFont),
+        $"every icon button is set in the symbol font, not left to the system's fallback ({iconButtons.Length} icon buttons; not set: {string.Join(" ", iconButtons.Where(button => button.FontFamily != symbolFont).Select(button => button.Content))})");
+    var wordButtons = syntaxWindow.GetVisualDescendants().OfType<Avalonia.Controls.Button>().Where(button => button.Content is string text && text.Any(char.IsLetter)).ToArray();
+    Check(wordButtons.Length > 0 && wordButtons.All(button => button.FontFamily != symbolFont),
+        $"buttons that carry words keep the text font ({string.Join(" ", wordButtons.Select(button => button.Content))})");
     syntaxWindow.Close();
 }
 finally { Directory.Delete(mergeRoot, recursive: true); }
