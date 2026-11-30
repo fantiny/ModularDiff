@@ -88,19 +88,18 @@ public sealed class GrammarEngine : ISyntaxGrammar
         }
     }
 
-    private static void Warm(Compiled set)
-    {
-        foreach (var (pattern, _) in set.Rules)
-            try { _ = pattern.IsMatch(WarmUpLine); }
-            catch (RegexMatchTimeoutException) { }   // 连热身行都超时的规则是坏规则:留给 Tokenize 里的超时保护
-        set.Warm = true;
-    }
-
     public IReadOnlyList<SyntaxToken>? Tokenize(string line, string extension)
     {
         if (line.Length == 0 || line.Length > 8192) return [];
         if (!_compiled.TryGetValue(extension, out var rules)) return null;
-        if (!rules.Warm) Warm(rules);
+        // 这组规则第一次用:先拿热身行跑一遍(见 Compiled.Warm),走的是同一条匹配路径。热身时哪条规则超时都接着热下一条 ——
+        // 它超时是因为正在被编译,而编译已经开始了;真正的行不该再为这件事超时一次。
+        if (!rules.Warm) { Run(rules, WarmUpLine, warmUp: true); rules.Warm = true; }
+        return Run(rules, line, warmUp: false);
+    }
+
+    private static List<SyntaxToken> Run(Compiled rules, string line, bool warmUp)
+    {
         var claimed = new bool[line.Length];
         var tokens = new List<SyntaxToken>();
         foreach (var (pattern, kind) in rules.Rules)
@@ -116,7 +115,7 @@ public sealed class GrammarEngine : ISyntaxGrammar
                     tokens.Add(new(match.Index, match.Length, kind));
                 }
             }
-            catch (RegexMatchTimeoutException) { break; }
+            catch (RegexMatchTimeoutException) { if (!warmUp) break; }
         return tokens;
     }
 

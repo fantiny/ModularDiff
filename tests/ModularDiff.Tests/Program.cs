@@ -550,6 +550,27 @@ try
         var compiled = (System.Collections.IDictionary)field.GetValue(engine)!;
         Check(ReferenceEquals(compiled[".cs"], compiled[".ts"]) && ReferenceEquals(compiled[".cpp"], compiled[".h"]) && !ReferenceEquals(compiled[".cs"], compiled[".py"])
             && compiled.Count == grammar.Extensions.Count, "the extensions of one grammar share their compiled rules; other grammars have their own");
+        // 机制(上一条断言在机器快的时候没有修复也能过:编译够快就不超时):规则组用过一次才是热的,没用的文法是冷的。
+        // 热身是不是真的执行了规则,只能从"第一次要跑它"之外的地方看 —— 所以看状态,而不是看时间。
+        static bool IsWarm(object set) => (bool)set.GetType().GetField("Warm")!.GetValue(set)!;
+        static string Show(IReadOnlyList<SyntaxToken> tokens) => string.Join(", ", tokens.Select(t => $"{t.Kind}@{t.Start}+{t.Length}"));
+        var fresh = (ISyntaxGrammar)Activator.CreateInstance(type)!;
+        var freshCompiled = (System.Collections.IDictionary)field.GetValue(fresh)!;
+        Check(!IsWarm(freshCompiled[".cs"]!) && !IsWarm(freshCompiled[".py"]!), "a fresh engine's rules are cold");
+        fresh.Tokenize("int x;", ".cs");
+        Check(IsWarm(freshCompiled[".cs"]!) && IsWarm(freshCompiled[".go"]!) && !IsWarm(freshCompiled[".py"]!), "a grammar's rules are warm once the grammar has tokenized a line; a grammar not used yet is still cold");
+        fresh.Tokenize("x = 1", ".py");
+        Check(IsWarm(freshCompiled[".py"]!), "… and warm after its own first line");
+        // 优先级:注释先于关键字和字符串 —— 注释里的关键字是注释的一部分;字符串先于关键字 —— 字符串里的关键字是字符串的一部分。
+        const string comment = "// public int value = \"str\" 12;";
+        var onComment = grammar.Tokenize(comment, ".cs") ?? [];
+        Check(onComment.Count == 1 && onComment[0] is { Kind: SyntaxTokenKind.Comment, Start: 0 } && onComment[0].Length == comment.Length,
+            $"a keyword inside a comment is part of the comment ({Show(onComment)})");
+        const string withString = "string name = \"public int\";";
+        var onString = grammar.Tokenize(withString, ".cs") ?? [];
+        Check(onString.Any(t => t is { Kind: SyntaxTokenKind.Keyword, Start: 0, Length: 6 }) && onString.Any(t => t is { Kind: SyntaxTokenKind.String, Start: 14, Length: 12 })
+            && !onString.Any(t => t.Kind == SyntaxTokenKind.Keyword && t.Start > 6),
+            $"a keyword inside a string literal is part of the string ({Show(onString)})");
         return Task.CompletedTask;
     });
     await Test("GrammarEngine loads grammar files and produces syntax tokens", async () =>
