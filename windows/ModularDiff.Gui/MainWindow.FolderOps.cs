@@ -52,7 +52,7 @@ public partial class MainWindow
                 && !string.Equals(node.RelativePath, other.RelativePath, StringComparison.OrdinalIgnoreCase)
                 && (fromLeft ? node.LeftExists && other.RightExists : other.LeftExists && node.RightExists);
             string crossTitle = fromLeft ? $"{node.Name} ↔ {other!.Name}" : $"{other!.Name} ↔ {node.Name}";
-            Item(cross ? ModularDiff.Gui.Controls.Lang.Get("menu_open_compare_cross", crossTitle) : ModularDiff.Gui.Controls.Lang.Get("menu_open_compare"), true, () => _ = OpenSelectedFiles());
+            Item(cross ? ModularDiff.Gui.Controls.Lang.Get("menu_open_compare_cross", crossTitle) : ModularDiff.Gui.Controls.Lang.Get("menu_open_compare"), true, () => Folder.RequestOpen());
             if (cross)
                 Item(ModularDiff.Gui.Controls.Lang.Get("menu_open_paired_only"), true, () => _ = OpenNode(node));
             Item(fromLeft ? ModularDiff.Gui.Controls.Lang.Get("menu_copy_to_right") : ModularDiff.Gui.Controls.Lang.Get("menu_copy_to_left"), File.Exists(clicked), () => _ = CopyFolderFile(node, fromLeft));
@@ -85,7 +85,7 @@ public partial class MainWindow
         }
         string reopen = _currentNode?.RelativePath ?? nodes.FirstOrDefault()?.RelativePath ?? "";
         await CompareAsync();
-        var restored = _folderRows.FirstOrDefault(n => n.RelativePath == reopen);
+        var restored = Folder.Rows.FirstOrDefault(n => n.RelativePath == reopen);
         if (restored is not null) LeftFolders.SelectedItem = RightFolders.SelectedItem = restored;
         StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_batch_copy_done", copied, failed > 0 ? ModularDiff.Gui.Controls.Lang.Get("status_batch_copy_fail_suffix", failed) : "");
     }
@@ -108,7 +108,7 @@ public partial class MainWindow
             File.Copy(source, target, overwrite: true);
             string reopen = _currentNode?.RelativePath ?? node.RelativePath;
             await CompareAsync();   // refresh the folder comparison after the copy
-            var restored = _folderRows.FirstOrDefault(n => n.RelativePath == reopen);
+            var restored = Folder.Rows.FirstOrDefault(n => n.RelativePath == reopen);
             if (restored is not null) LeftFolders.SelectedItem = RightFolders.SelectedItem = restored;
             StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_copied_to", target);
         }

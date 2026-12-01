@@ -141,6 +141,27 @@ public sealed class FolderRowHost : FrameworkElement, IScrollInfo
         foreach (var row in _rows) { var node = row.DataContext; row.DataContext = null; row.DataContext = node; }
     }
 
+    /// <summary>Where the part marked as the folder arrow lies in the row showing <paramref name="node"/>
+    /// — in this host's coordinates, the coordinates of a pointer position on it. Null when that row
+    /// is not on screen or has no arrow.</summary>
+    public Rect? ArrowBounds(FolderNode node)
+    {
+        var row = _rows.FirstOrDefault(candidate => ReferenceEquals(candidate.DataContext, node) && candidate.Visibility == Visibility.Visible);
+        if (row is null) return null;
+        var arrow = Descendants(row).OfType<FrameworkElement>().FirstOrDefault(FolderList.GetIsExpander);
+        return arrow is null ? null : new Rect(arrow.TranslatePoint(new Point(0, 0), this), new Size(arrow.ActualWidth, arrow.ActualHeight));
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var deeper in Descendants(child)) yield return deeper;
+        }
+    }
+
     private void DropRows()
     {
         foreach (var row in _rows) RemoveVisualChild(row);

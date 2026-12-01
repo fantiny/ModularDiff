@@ -33,6 +33,7 @@ public partial class MainWindow
                 _rootRequest = new ComparisonRequest(_folderResult.LeftPath, _folderResult.RightPath, "myers", new());
                 FolderSearch.Text = "";
                 _tree = await Task.Run(() => FolderTree.Build(_folderResult, default));
+                Folder.Show(_tree);
                 FolderSearch.Text = "j";
                 UpdateLayout();
 
@@ -151,7 +152,7 @@ public partial class MainWindow
         var rootRow = (Border)VisualTreeHelper.GetChild(host, 0);
         Require(rows[0].IsDirectory && ReferenceEquals(rootRow.DataContext, rows[0]) && Arrow(rootRow) == "▸", $"The collapsed root must show a closed arrow (shows '{Arrow(rootRow)}').");
         // The root, its first library and that library's src folder, opened one after the other, put a file row on screen.
-        ToggleFolder(rows[0]); ToggleFolder(rows[1]); ToggleFolder(rows[2]); UpdateLayout();
+        Folder.Toggle(rows[0]); Folder.Toggle(rows[1]); Folder.Toggle(rows[2]); UpdateLayout();
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);   // a binding takes its new value in a later pass
         Require(ReferenceEquals(rootRow, VisualTreeHelper.GetChild(host, 0)) && ReferenceEquals(rootRow.DataContext, rows[0]), "Expanding the root must keep its row on the root.");
         Require(Arrow(rootRow) == "▾", $"An expanded folder must show an open arrow (shows '{Arrow(rootRow)}').");
@@ -166,7 +167,7 @@ public partial class MainWindow
         Require(Glyph(fileRow) == "!" && Glyph(libraryRow) == "!" && Glyph(rootRow) == "!",
             $"A file that turns into an error under its row, and the folders above it, must be redrawn (shows '{Glyph(fileRow)}', '{Glyph(libraryRow)}', '{Glyph(rootRow)}').");
         _tree.ApplyFileUpdate(new FileComparison(resolved.RelativePath, statusBefore, []), _folderResult.LeftPath, _folderResult.RightPath);
-        ToggleFolder(rows[2]); ToggleFolder(rows[1]); ToggleFolder(rows[0]); UpdateLayout();   // back as the smoke found it
+        Folder.Toggle(rows[2]); Folder.Toggle(rows[1]); Folder.Toggle(rows[0]); UpdateLayout();   // back as the smoke found it
         await FilterSmokeGestures();
     }
 
@@ -255,6 +256,38 @@ public partial class MainWindow
         Require(root.IsExpanded, "Enter must open the selected folder.");
         await PressRealKey(Key.Enter);
         Require(!root.IsExpanded, "A second Enter must close the selected folder.");
+
+        // The toolbar is the view model's too: its buttons are bound to its commands and clicking one
+        // runs it, and the regular-expression switch reaches it through its binding.
+        Button Bound(ICommand command) => FindLogical(this, (Button button) => ReferenceEquals(button.Command, command))
+            ?? throw new InvalidOperationException("No toolbar button is bound to the view model's command.");
+        Invoke(Bound(Folder.ExpandAllCommand));
+        Require(root.IsExpanded && Folder.Rows.Count == 20_801, $"The expand-all button must open every folder ({Folder.Rows.Count} rows).");
+        Invoke(Bound(Folder.CollapseAllCommand));
+        Require(!root.IsExpanded && Folder.Rows.Count == 1, "The collapse-all button must close every folder.");
+
+        FolderSearchRegex.IsChecked = true; UpdateLayout();
+        FolderSearch.Text = @"\.js$"; UpdateLayout();
+        Require(Folder.RegexQuery && Folder.Rows.Count == 2_801, $"As a regular expression, '\\.js$' keeps the .js files and the folders above them ({Folder.Rows.Count} rows).");
+        FolderSearchRegex.IsChecked = false; UpdateLayout();
+        Require(!Folder.RegexQuery && Folder.Rows.Count == 0, $"As text, '\\.js$' matches no path ({Folder.Rows.Count} rows).");
+        FolderSearchRegex.IsChecked = true; UpdateLayout();
+        FolderSearch.Text = "("; UpdateLayout();
+        Require(Folder.FilterError is not null && StatusLabel.Text == ModularDiff.Gui.Controls.Lang.Text(Folder.FilterError), "A broken expression must say why on the status line, in the interface language.");
+        Invoke(Bound(Folder.ClearFilterCommand));
+        UpdateLayout();
+        Require(FolderSearch.Text == "" && Folder.Rows.Count == 1 && ReferenceEquals(LeftFolders.SelectedItem, root), "The clear button must empty the filter and bring the root back, selected.");
+        FolderSearchRegex.IsChecked = false; UpdateLayout();
+    }
+
+    private static T? FindLogical<T>(DependencyObject root, Func<T, bool> match) where T : DependencyObject
+    {
+        foreach (object child in LogicalTreeHelper.GetChildren(root))
+        {
+            if (child is T typed && match(typed)) return typed;
+            if (child is DependencyObject dependency && FindLogical(dependency, match) is { } found) return found;
+        }
+        return null;
     }
 
     /// <summary>Median milliseconds of a keystroke, with the layout it causes: one that keeps the row

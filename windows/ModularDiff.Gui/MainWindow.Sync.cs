@@ -23,7 +23,7 @@ public partial class MainWindow
         if (batch)
         {
             // Filtering applies to the complete comparison result, independently of tree expansion.
-            var nameFilter = CurrentFolderNameFilter(); int filter = FolderFilter.SelectedIndex;
+            var nameFilter = Folder.NameFilter; int filter = Folder.StatusFilter;
             return _folderResult.Files.Where(f => !f.IsDirectory
                 && (filter switch { 1 => f.Status != FileStatus.Equal, 2 => f.Status == FileStatus.Equal, 3 => f.Status == FileStatus.LeftOnly, 4 => f.Status == FileStatus.RightOnly, _ => true })
                 && (nameFilter.IsEmpty || nameFilter.Matches(f.RelativePath, Path.GetFileName(f.RelativePath)))).Select(f => f.RelativePath).ToArray();
@@ -76,13 +76,12 @@ public partial class MainWindow
     {
         if (_rootRequest is null) return;
         ClearEditors();
-        var expanded = _tree?.All.Where(n => n.IsDirectory).ToDictionary(n => n.RelativePath, n => n.IsExpanded);
-        string? selected = (LeftFolders.SelectedItem as FolderNode)?.RelativePath;
         var result = await Task.Run(() => _engine.CompareAsync(_rootRequest, "directories"));
         _folderResult = result; _folderResultFinal = true; _tree = await Task.Run(() => FolderTree.Build(result, CancellationToken.None));
-        foreach (var node in _tree.All.Where(n => n.IsDirectory)) if (expanded?.TryGetValue(node.RelativePath, out bool value) == true) node.IsExpanded = value;
         _fileResult = null; _textFile = null; _currentNode = null; _presentation = null;
         LeftCode.SetRows([]); RightCode.SetRows([]); Overview.SetPresentation(null);
-        RefreshFolderRows(_tree.All.FirstOrDefault(n => n.RelativePath == selected)); SetView(false);
+        // The same comparison, another tree: the view model carries the open folders and each side's
+        // selection over to it by path.
+        Folder.Show(_tree, keepState: true); SetView(false);
     }
 }

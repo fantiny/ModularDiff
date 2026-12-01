@@ -13,8 +13,11 @@ public enum FolderOpen { Nothing, ToggleFolder, Pair, OneFile }
 /// <param name="Left">The node to act on: the folder to toggle, the file to open by path, or the
 /// left file of a pair.</param>
 /// <param name="Right">The right file of a pair.</param>
-public readonly record struct FolderOpenPlan(FolderOpen Open, FolderNode? Left, FolderNode? Right)
+public sealed record FolderOpenPlan(FolderOpen Open, FolderNode? Left, FolderNode? Right)
 {
+    /// <summary>The plan when there is nothing to open.</summary>
+    public static FolderOpenPlan None { get; } = new(FolderOpen.Nothing, null, null);
+
     public static FolderOpenPlan For(FolderNode? left, FolderNode? right)
     {
         if (left is { IsDirectory: true } && (right is null || ReferenceEquals(left, right)))
@@ -22,7 +25,7 @@ public readonly record struct FolderOpenPlan(FolderOpen Open, FolderNode? Left, 
         if (IsCrossPair(left, right))
             return new(FolderOpen.Pair, left, right);
         FolderNode? file = left is { IsDirectory: false } ? left : right is { IsDirectory: false } ? right : null;
-        return file is null ? default : new(FolderOpen.OneFile, file, null);
+        return file is null ? None : new(FolderOpen.OneFile, file, null);
     }
 
     /// <summary>Two different files, one picked on each side, where the left one exists on the left

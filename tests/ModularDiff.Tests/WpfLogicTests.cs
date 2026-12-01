@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Windows.Input;
 using ModularDiff.Contracts;
 using ModularDiff.Core;
 using static ModularDiff.Contracts.FileStatus;
@@ -16,7 +17,7 @@ using static ModularDiff.Contracts.FileStatus;
 /// </summary>
 internal static class WpfLogicTests
 {
-    private static Type? _tree, _node, _lang, _plan;
+    private static Type? _tree, _node, _lang, _plan, _view;
 
     public static async Task Run(ComparisonEngine engine, string temp, Func<string, Func<Task>, Task> test)
     {
@@ -47,9 +48,10 @@ internal static class WpfLogicTests
             _node = gui.GetType("ModularDiff.Gui.FolderNode", throwOnError: true);
             _lang = gui.GetType("ModularDiff.Gui.Controls.Lang", throwOnError: true);
             _plan = gui.GetType("ModularDiff.Gui.FolderOpenPlan", throwOnError: true);
+            _view = gui.GetType("ModularDiff.Gui.FolderViewModel", throwOnError: true);
             return Task.CompletedTask;
         });
-        if (_tree is null || _node is null || _lang is null || _plan is null) return;
+        if (_tree is null || _node is null || _lang is null || _plan is null || _view is null) return;
 
         await test("WPF Theme: the built-in fallbacks are the theme files, colour for colour", () =>
         {
@@ -343,6 +345,130 @@ internal static class WpfLogicTests
             return Task.CompletedTask;
         });
 
+        await test("WPF FolderViewModel: what the folder view shows, filters, opens and selects is kept in one object that needs no window", () =>
+        {
+            // This used to be the window's own: handlers that read the filter controls, a method that rebuilt the
+            // rows and re-picked the selection, and the selection itself inside the two list controls. Only a
+            // smoke run on Windows could reach any of it. It is one object now — the controls bind to it — and
+            // these are its rules, read without a window.
+            Type modelType = _view ?? throw new Exception("FolderViewModel is not in the built GUI assembly.");
+            var view = new View(Activator.CreateInstance(modelType)!);
+            var files = new[]
+            {
+                Folder("alpha", Modified), Entry("alpha/diff.txt", Modified), Entry("alpha/same.txt", Equal),
+                Folder("beta", Equal), Entry("beta/one.txt", Equal), Entry("beta/two.txt", Equal),
+                Folder("gone", LeftOnly), Entry("gone/old.txt", LeftOnly),
+                Entry("top.txt", RightOnly),
+            };
+            Tree tree = Tree.Build(Result(left, right, files));
+            Node N(string path) => tree[path];
+            string Top = Seq("alpha", "beta", "gone", "top.txt");
+            string AlphaOpen = Seq("alpha", At("alpha", "diff.txt"), At("alpha", "same.txt"), "beta", "gone", "top.txt");
+            string SameClosed = Seq("alpha", "beta");   // the 'same' filter with every folder closed: the folders that lead to a same file
+
+            Check(view.Tree is null && view.Rows.Count == 0 && view.Left.Primary is null, "a view with no tree shows nothing and selects nothing.");
+            Counter rowsChanged = view.Count("RowsChanged"), filterChanged = view.Count("FilterChanged");
+            var opened = new Opened();
+            EventInfo asked = modelType.GetEvent("OpenRequested") ?? throw new Exception("FolderViewModel does not announce what it is asked to open.");
+            asked.AddEventHandler(view.Target, Delegate.CreateDelegate(asked.EventHandlerType!, opened, typeof(Opened).GetMethod(nameof(Opened.On))!.MakeGenericMethod(_plan!)));
+
+            view.Show(tree, keepState: false);
+            Check(Paths(view.Rows) == Top && rowsChanged.Value == 1, $"a tree just shown lists its top level, closed: {Paths(view.Rows)}");
+            Check(Same(view.Left, "alpha") && Same(view.Right, "alpha") && view.Left.Changes.Value == 0 && view.Right.Changes.Value == 0,
+                "each side starts on the first row — and nothing is announced for it: that is the rows' doing, not a selection made by hand.");
+
+            // The selection of one side, by hand.
+            view.Left.Select(N("top.txt"));
+            Check(Same(view.Left, "top.txt") && WhereIs(view.Left.Anchor) == "top.txt" && view.Left.Changes.Value == 1 && Same(view.Right, "alpha"),
+                "a click selects the row on its own side, starts a range there, and is announced;");
+            view.Left.Toggle(N("beta"));
+            Check(Same(view.Left, "top.txt", "beta") && WhereIs(view.Left.Anchor) == "beta", $"Ctrl+click adds a row and moves the range start to it: {Paths(view.Left.Nodes)}");
+            view.Left.Toggle(N("top.txt"));
+            Check(Same(view.Left, "beta") && WhereIs(view.Left.Anchor) == "top.txt" && WhereIs(view.Left.Primary) == "beta", "Ctrl+click on a selected row lets it go; the row stays where a range starts.");
+            view.Left.ExtendTo(N("gone"), view.RowsList);
+            Check(Same(view.Left, "gone", "top.txt") && WhereIs(view.Left.Anchor) == "top.txt", $"Shift+click takes the rows from the range start to the clicked one, in the order of the rows: {Paths(view.Left.Nodes)}");
+            view.Left.Clear();
+            view.Left.ExtendTo(N("beta"), view.RowsList);
+            Check(Same(view.Left, "beta") && WhereIs(view.Left.Anchor) == "beta", "with no range start, Shift+click is a plain click.");
+            view.Left.Add(N("top.txt")); view.Left.Remove(N("beta"));
+            Check(Same(view.Left, "top.txt"), "the selection can be edited as a collection, as the window's own code does.");
+
+            // Filters. The rows follow, and the selection follows the rows — kept while still listed, else the
+            // first row — without being announced: the status line is not to be redone on every keystroke.
+            int changes = view.Left.Changes.Value, filters = filterChanged.Value, recomputed = rowsChanged.Value;
+            view.StatusFilter = 2;
+            Check(Paths(view.Rows) == SameClosed && rowsChanged.Value == recomputed + 1 && filterChanged.Value == filters + 1, $"the status filter narrows the rows: {Paths(view.Rows)}");
+            Check(Same(view.Left, "alpha") && Same(view.Right, "alpha") && view.Left.Changes.Value == changes, "a selection that was filtered out falls back to the first row, silently.");
+            view.Query = "two";
+            Check(Paths(view.Rows) == Seq("beta", At("beta", "two.txt")), $"a name filter narrows the rows further: {Paths(view.Rows)}");
+            view.Query = "("; view.RegexQuery = true;
+            Check(view.FilterError is not null && view.Rows.Count == 0 && view.Left.Primary is null && view.Right.Primary is null, "a broken expression matches nothing, says why, and leaves nothing selected.");
+            Check(filterChanged.Value == filters + 4, "each change of the filter is announced once.");
+            view.Command("ClearFilterCommand").Execute(null);
+            Check(view.Query == "" && view.RegexQuery && view.FilterError is null && Paths(view.Rows) == SameClosed,
+                $"the clear command empties the name filter and leaves the rest of the filter as it is: '{view.Query}', regex {view.RegexQuery}");
+            recomputed = rowsChanged.Value; filters = filterChanged.Value;
+            view.Query = ""; view.StatusFilter = 2;
+            Check(rowsChanged.Value == recomputed && filterChanged.Value == filters, "a filter set to the value it already has recomputes nothing.");
+            view.RegexQuery = false; view.StatusFilter = 0;
+            Check(Paths(view.Rows) == Top && view.FilterError is null, $"dropping the filters brings the rows back: {Paths(view.Rows)}");
+
+            // Folders open and close here; none of it is a change of filter.
+            filters = filterChanged.Value;
+            int kept = view.Left.Changes.Value;   // the first row, alpha, is selected on the left and stays listed
+            view.Command("ExpandCommand").Execute(N("alpha").Target);
+            Check(N("alpha").IsExpanded && Paths(view.Rows) == AlphaOpen && filterChanged.Value == filters && view.Left.Changes.Value == kept,
+                $"→ opens the selected folder — new rows, the same selection, and nothing announced for it: {Paths(view.Rows)}");
+            view.Command("ExpandAllCommand").Execute(null);
+            Check(view.Rows.Count == 9 && view.VisibleFiles == 6 && view.TotalFiles == 6, $"expand-all lists every node: {view.Rows.Count} rows, {view.VisibleFiles} of {view.TotalFiles} files");
+            view.Command("CollapseAllCommand").Execute(null);
+            Check(Paths(view.Rows) == Top && view.VisibleFiles == 1 && view.TotalFiles == 6, $"collapse-all closes every folder: {Paths(view.Rows)}");
+            recomputed = rowsChanged.Value;
+            view.Collapse(N("alpha"));
+            Check(!N("alpha").IsExpanded && rowsChanged.Value == recomputed, "closing a folder that is closed recomputes nothing.");
+            view.Command("ActivateCommand").Execute(N("beta").Target);
+            Check(N("beta").IsExpanded && opened.Plans.Count == 0, "a double-click on a folder opens it here — the window is not asked.");
+            view.Command("ActivateCommand").Execute(N("beta").Target);
+            Check(!N("beta").IsExpanded, "and closes it again.");
+
+            // Files: the view model asks for the selection to be opened, by FolderOpenPlan's rule.
+            view.Left.Select(N(At("gone", "old.txt"))); view.Right.Select(N("top.txt"));
+            view.RequestOpen();
+            Check(opened.Plans.SequenceEqual([$"Pair({At("gone", "old.txt")}, top.txt)"]), $"opening asks for the pair of the two picks: {string.Join("; ", opened.Plans)}");
+            view.Command("ActivateCommand").Execute(N("top.txt").Target);
+            Check(opened.Plans.Count == 2 && opened.Plans[1] == opened.Plans[0], "Enter or a double-click on a file asks the same.");
+            view.Left.Select(N("alpha")); view.Right.Clear();
+            view.RequestOpen();
+            Check(opened.Plans.Count == 2 && N("alpha").IsExpanded, "a folder picked alone is opened here, not asked for.");
+            view.Right.Select(N("beta"));
+            view.RequestOpen();
+            Check(opened.Plans.Count == 2, "two folders open nothing.");
+
+            // Another tree of the same comparison — the finished result, or one after a sync: the open folders
+            // and each side's own pick carry over by path. The window used to keep only the left side's.
+            view.Expand(N("gone"));
+            view.Left.Select(N(At("alpha", "diff.txt"))); view.Right.Select(N(At("gone", "old.txt")));
+            Tree rebuilt = Tree.Build(Result(left, right, files));
+            object rowsList = view.RowsList;
+            recomputed = rowsChanged.Value; changes = view.Left.Changes.Value + view.Right.Changes.Value;
+            view.Show(rebuilt, keepState: true);
+            Check(rebuilt["alpha"].IsExpanded && rebuilt["gone"].IsExpanded && !rebuilt["beta"].IsExpanded && ReferenceEquals(rowsList, view.RowsList) && rowsChanged.Value == recomputed + 1,
+                "the open folders carry over to the new tree, in the same row list");
+            Check(view.Left.Primary is { } leftPick && !ReferenceEquals(leftPick.Target, N(At("alpha", "diff.txt")).Target) && leftPick.RelativePath == At("alpha", "diff.txt")
+                && WhereIs(view.Right.Primary) == At("gone", "old.txt") && view.Left.Changes.Value + view.Right.Changes.Value == changes,
+                $"each side keeps its own pick, on the new tree's node for that path, silently: left {WhereIs(view.Left.Primary)}, right {WhereIs(view.Right.Primary)}");
+            // The same tree, shown as a new comparison: nothing of its state before counts — folders it had
+            // open close, and picks that are still listed (folders) are let go all the same.
+            view.Left.Select(rebuilt["alpha"]); view.Right.Select(rebuilt["beta"]);
+            view.Show(rebuilt, keepState: false);
+            Check(!rebuilt["alpha"].IsExpanded && !rebuilt["gone"].IsExpanded && Same(view.Left, "alpha") && Same(view.Right, "alpha"),
+                $"a tree shown as a new comparison starts closed, each side on the first row: left {WhereIs(view.Left.Primary)}, right {WhereIs(view.Right.Primary)}");
+            view.Show(null, keepState: false);
+            Check(view.Tree is null && view.Rows.Count == 0 && view.Left.Primary is null && view.Right.Primary is null && view.TotalFiles == 0,
+                "no tree: nothing shown, nothing selected.");
+            return Task.CompletedTask;
+        });
+
         await test("WPF Lang: the packs load with the same keys, and a message the active pack lacks is shown in English without English having been applied first", () =>
         {
             // Lang looked for its packs next to this executable, where there are none: load the sources instead.
@@ -402,6 +528,8 @@ internal static class WpfLogicTests
     /// <summary>Row lists and node lists are compared as text, one path per line.</summary>
     private static string Seq(params string[] parts) => string.Join("\n", parts);
     private static string At(params string[] parts) => Path.Combine(parts);
+    private static string WhereIs(Node? node) => node?.RelativePath ?? "-";
+    private static bool Same(Picks picks, params string[] paths) => Paths(picks.Nodes) == Seq(paths);
     private static bool InBinOrObj(string path) => path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(part => part is "bin" or "obj");
 
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
@@ -456,5 +584,93 @@ internal static class WpfLogicTests
                 : throw new Exception("FolderTree has no Summarize(): the status line cannot be counted from the tree.");
         public IReadOnlyList<Node> Visible(int filter, FolderNameFilter nameFilter) =>
             ((IEnumerable)VisibleList(filter, nameFilter)!).Cast<object>().Select(node => new Node(node)).ToArray();
+    }
+    /// <summary>Counts the times an <c>EventHandler</c> event of a view-model object was raised.</summary>
+    private sealed class Counter
+    {
+        public int Value;
+        public void On(object? sender, EventArgs e) => Value++;
+    }
+
+    /// <summary>A <c>FolderViewModel</c> seen through reflection: the folder view's state and commands.</summary>
+    private sealed class View(object view)
+    {
+        private readonly Type _type = view.GetType();
+        public object Target { get; } = view;
+        private object? Get(string name) => _type.GetProperty(name)!.GetValue(Target);
+        private void Set(string name, object? value) => _type.GetProperty(name)!.SetValue(Target, value);
+        private object? Call(string method, params object?[] arguments) => _type.GetMethod(method)!.Invoke(Target, arguments);
+
+        public Tree? Tree => Get("Tree") is { } tree ? new Tree(tree) : null;
+        /// <summary>The row list object itself — the one the view model hands out and fills all along.</summary>
+        public object RowsList => Get("Rows")!;
+        public IReadOnlyList<Node> Rows => ((IEnumerable)RowsList).Cast<object>().Select(node => new Node(node)).ToArray();
+        // One wrapper per selection, made once: each counts its side's announcements from here on.
+        public Picks Left { get; } = new(view.GetType().GetProperty("Left")!.GetValue(view)!);
+        public Picks Right { get; } = new(view.GetType().GetProperty("Right")!.GetValue(view)!);
+        public int StatusFilter { get => (int)Get("StatusFilter")!; set => Set("StatusFilter", value); }
+        public string Query { get => (string)Get("Query")!; set => Set("Query", value); }
+        public bool RegexQuery { get => (bool)Get("RegexQuery")!; set => Set("RegexQuery", value); }
+        public string? FilterError => (string?)Get("FilterError");
+        public int VisibleFiles => (int)Get("VisibleFiles")!;
+        public int TotalFiles => (int)Get("TotalFiles")!;
+        public void Show(Tree? tree, bool keepState) => Call("Show", tree?.Target, keepState);
+        public void Expand(Node node) => Call("Expand", node.Target);
+        public void Collapse(Node node) => Call("Collapse", node.Target);
+        public void RequestOpen() => Call("RequestOpen");
+        public ICommand Command(string name) => (ICommand)Get(name)!;
+        /// <summary>Starts counting the times the event is raised from now on.</summary>
+        public Counter Count(string name)
+        {
+            var counter = new Counter();
+            _type.GetEvent(name)!.AddEventHandler(Target, new EventHandler(counter.On));
+            return counter;
+        }
+    }
+
+    /// <summary>A <c>FolderSelection</c> seen through reflection: what one side of the folder view has selected.</summary>
+    private sealed class Picks
+    {
+        private readonly Type _type;
+        public object Target { get; }
+        public Counter Changes { get; } = new();
+        private object? Get(string name) => _type.GetProperty(name)!.GetValue(Target);
+        private void Call(string method, params object?[] arguments) => _type.GetMethod(method)!.Invoke(Target, arguments);
+
+        public Picks(object selection)
+        {
+            Target = selection;
+            _type = selection.GetType();
+            _type.GetEvent("Changed")!.AddEventHandler(Target, new EventHandler(Changes.On));
+        }
+        public Node? Primary => Get("Primary") is { } node ? new Node(node) : null;
+        public Node? Anchor => Get("Anchor") is { } node ? new Node(node) : null;
+        public IReadOnlyList<Node> Nodes => ((IEnumerable)Get("Nodes")!).Cast<object>().Select(node => new Node(node)).ToArray();
+        public void Select(Node node) => Call("Select", node.Target);
+        public void Toggle(Node node) => Call("Toggle", node.Target);
+        public void ExtendTo(Node node, object rows) => Call("ExtendTo", node.Target, rows);
+        public void Clear() => Call("Clear");
+        /// <summary>Through <c>ICollection&lt;FolderNode&gt;</c>, the way the window's code edits a selection.</summary>
+        private void Edit(string method, Node node)
+        {
+            var map = _type.GetInterfaceMap(_type.GetInterface("System.Collections.Generic.ICollection`1")!);
+            MethodInfo target = map.TargetMethods[Array.FindIndex(map.InterfaceMethods, candidate => candidate.Name == method)];
+            target.Invoke(Target, [node.Target]);
+        }
+        public void Add(Node node) => Edit("Add", node);
+        public void Remove(Node node) => Edit("Remove", node);
+    }
+
+    /// <summary>Writes down what the view model asks to have opened, as "Open(left, right)".</summary>
+    private sealed class Opened
+    {
+        public readonly List<string> Plans = [];
+        public void On<T>(object? sender, T plan) => Plans.Add(Show(plan!));
+        private static string Show(object plan)
+        {
+            object? Get(string name) => plan.GetType().GetProperty(name)!.GetValue(plan);
+            string Where(object? node) => node is null ? "-" : new Node(node).RelativePath;
+            return $"{Get("Open")}({Where(Get("Left"))}, {Where(Get("Right"))})";
+        }
     }
 }

@@ -25,7 +25,7 @@ public partial class MainWindow
             await File.WriteAllTextAsync(Path.Combine(LeftPath.Text, "src", "added.cs"), "left only\n");
             await File.WriteAllTextAsync(Path.Combine(RightPath.Text, "right-only.txt"), "right only\n");
             await CompareAsync(); Require(_folderResult is not null && _tree is not null, "Folder compare failed");
-            ExpandAll(this, new RoutedEventArgs()); // nested files must be in ItemsSource to select
+            Folder.ExpandAll(); // nested files must be in ItemsSource to select
             LeftFolders.SelectedItems.Clear(); RightFolders.SelectedItems.Clear();
             LeftFolders.SelectedItems.Add(_tree!.All.First(n => n.Name == "changed.cs"));
             LeftFolders.SelectedItems.Add(_tree.All.First(n => n.Name == "right-only.txt"));
@@ -35,7 +35,7 @@ public partial class MainWindow
             Require(SyncPaths(false).Count == 3, "Right-side picks join the sync union");
             RightFolders.SelectedItems.Clear();
             // Batch sync scopes from comparison result + name filter, not tree expansion.
-            CollapseAll(this, new RoutedEventArgs()); Require(SyncPaths(true).Count == 3, "Batch includes all compared files");
+            Folder.CollapseAll(); Require(SyncPaths(true).Count == 3, "Batch includes all compared files");
             FolderSearch.Text = "src"; Require(SyncPaths(true).Count == 2, "Filter scope substring");
             FolderSearch.Text = "*.cs";
             var globCs = SyncPaths(true);

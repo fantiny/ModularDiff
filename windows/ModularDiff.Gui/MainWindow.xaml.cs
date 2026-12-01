@@ -28,17 +28,17 @@ public partial class MainWindow : Window
     private bool _folderResultFinal;
     private ComparisonRequest? _rootRequest;
     private FolderTree? _tree;
-    private readonly List<FolderNode> _folderRows = [];
-    /// <summary>What the folder lists' gestures call — FolderList binds these and decides nothing
-    /// itself: a double-click, Enter or a folder's arrow (<see cref="ActivateFolderRow"/>), and →
-    /// and ← on a folder. Made in the constructor, before the XAML binds them.</summary>
-    public ICommand ActivateFolderRow { get; }
-    public ICommand ExpandFolderRow { get; }
-    public ICommand CollapseFolderRow { get; }
+    /// <summary>The folder view's state and commands — what is shown, what is filtered out, what each
+    /// side has selected — kept apart from this window (FolderViewModel); the controls bind to it.
+    /// This window only does what needs one: it hands over trees, draws the status line, and opens
+    /// what the view asks for.</summary>
+    public FolderViewModel Folder { get; } = new();
+    /// <summary>The folder view's rows on screen: the view model's list, under the name the window reads it by.</summary>
+    private IReadOnlyList<FolderNode> FolderRows => Folder.Rows;
     private FolderNode? _currentNode;
     /// <summary>Sticky left/right file picks for BC-style cross-name compare. Survives the
     /// non-Ctrl first click of a double-click so Open still uses the independent pair.</summary>
-    // 目录视图选择:两侧 FolderList 各自独立;跨文件配对在打开时解析(见 OpenSelectedFiles)。
+    // 目录视图选择:两侧 FolderList 各自独立;跨文件配对在打开时解析(见 FolderOpenPlan)。
     private FileComparison? _textFile;
     private CancellationTokenSource? _comparisonCancellation, _detailCancellation;
     private bool _ready, _busy, _syncText, _syncFolderScroll, _syncFolderSelection;
@@ -69,11 +69,6 @@ public partial class MainWindow : Window
     public MainWindow(string[] arguments)
     {
         _arguments = arguments;
-        // Before InitializeComponent: the lists bind these while the XAML loads, and a plain property
-        // announces no later change.
-        ActivateFolderRow = new Controls.RelayCommand<FolderNode>(ActivateRow);
-        ExpandFolderRow = new Controls.RelayCommand<FolderNode>(node => SetFolderExpanded(node, true));
-        CollapseFolderRow = new Controls.RelayCommand<FolderNode>(node => SetFolderExpanded(node, false));
         InitializeComponent();
         int cascade = Interlocked.Increment(ref _windowCount) - 1;   // 新窗口级联偏移，避免完全叠加难发现
         Left = 70 + (cascade % 12) * 36; Top = 46 + (cascade % 12) * 30;
@@ -109,7 +104,13 @@ public partial class MainWindow : Window
         LeftPath.TextChanged += (_, _) => UpdatePathBoxTips();
         RightPath.TextChanged += (_, _) => UpdatePathBoxTips();
         InitializeEditing(); InitializeSync(); InitializeLineTools(); InitializeSessions(); InitializeFolderOps(); InitializeTabs();
-        LeftFolders.SelectionChanged += FolderSelectionChanged; RightFolders.SelectionChanged += FolderSelectionChanged;
+        // The folder view. The lists show the view model's selection and rows; what it asks for is
+        // done here — subscribed after the XAML loaded, so nothing answers the initial bindings.
+        LeftFolders.Selection = Folder.Left; RightFolders.Selection = Folder.Right;
+        Folder.RowsChanged += FolderRowsChanged;
+        Folder.FilterChanged += (_, _) => ScrollFoldersToTop();
+        Folder.Left.Changed += FolderSelectionChanged; Folder.Right.Changed += FolderSelectionChanged;
+        Folder.OpenRequested += (_, plan) => _ = OpenFolderPlanAsync(plan);
         _ready = true;
         LocalizeUI();   // plugin lists and state-derived labels exist only after initialization
         if (double.TryParse(Arg("--smoke-width"), out double width)) Width = Math.Max(MinWidth, width);
@@ -274,12 +275,12 @@ public partial class MainWindow : Window
         var token = _comparisonCancellation.Token;
         _busy = true; CompareButton.IsEnabled = false; CancelButton.IsEnabled = true; ExportButton.IsEnabled = false;
         _binarySession = null;   // the panes are about to show a new root comparison, not a tab's bytes
-        _folderResult = _fileResult = null; _folderResultFinal = false; _rootRequest = null; _tree = null; _currentNode = null; _textFile = null; _presentation = null; _folderRows.Clear();
+        _folderResult = _fileResult = null; _folderResultFinal = false; _rootRequest = null; _tree = null; _currentNode = null; _textFile = null; _presentation = null;
         _folderSnapshotVersion++;
         while (_folderAdds.TryDequeue(out _)) { }
         while (_folderUpdates.TryDequeue(out _)) { }
         _folderProgressStatus = ""; _folderProgressActivity = ModularDiff.Gui.Controls.Lang.Get("activity_comparing"); _folderUiDirty = false;
-        LeftFolders.SetRows([]); RightFolders.SetRows([]);
+        Folder.Show(null);   // no tree, no rows, no selection until the first one arrives
         LeftCode.SetRows([]); RightCode.SetRows([]); Overview.SetPresentation(null);
         HexHost.Visibility = Visibility.Collapsed; PictureHost.Visibility = Visibility.Collapsed;
         FolderView.Visibility = Visibility.Visible; TextView.Visibility = Visibility.Collapsed;
@@ -341,11 +342,11 @@ public partial class MainWindow : Window
                 Dispatcher.BeginInvoke(() =>
                 {
                     if (!_busy || version != _folderSnapshotVersion) return;
-                    string? selectedPath = (LeftFolders.SelectedItem as FolderNode)?.RelativePath;
+                    // A snapshot that replaces one already shown (a rare full one, mid-comparison) keeps
+                    // the open folders and the picks, as the finished result does.
+                    Folder.Show(tree, keepState: _tree is not null);
                     _tree = tree;
                     _folderResult = partial; _folderResultFinal = false;
-                    RefreshFolderRows(selectedPath is null ? null : tree.All.FirstOrDefault(n =>
-                        string.Equals(n.RelativePath, selectedPath, StringComparison.OrdinalIgnoreCase)));
                     // Not ExportButton: the result handed over here is the root wave alone. A report of it
                     // would look complete and hold the top folder only. It is enabled with the final result.
                     OpenButton.IsEnabled = true;
@@ -431,7 +432,7 @@ public partial class MainWindow : Window
         }
         if (changed > 0 || force)
         {
-            RefreshFolderRows(LeftFolders.SelectedItem as FolderNode);
+            Folder.RefreshRows();
             UpdateSummary();
         }
         // More work pending — keep dirty so the next tick continues.
@@ -441,16 +442,11 @@ public partial class MainWindow : Window
     private async Task ApplyFinalFolderResult(ComparisonResult result, CancellationToken token)
     {
         _folderResult = result; _folderResultFinal = true;
-        var expanded = _tree?.All.Where(n => n.IsDirectory && n.IsExpanded)
-            .Select(n => n.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        string? selectedPath = (LeftFolders.SelectedItem as FolderNode)?.RelativePath;
+        // The finished comparison is another tree: the view model carries the open folders and each
+        // side's selection over to it by path.
         var tree = await Task.Run(() => FolderTree.Build(result, token), token);
-        if (expanded is not null)
-            foreach (var node in tree.All.Where(n => n.IsDirectory && expanded.Contains(n.RelativePath)))
-                node.IsExpanded = true;
         _tree = tree;
-        RefreshFolderRows(selectedPath is null ? null : tree.All.FirstOrDefault(n =>
-            string.Equals(n.RelativePath, selectedPath, StringComparison.OrdinalIgnoreCase)));
+        Folder.Show(tree, keepState: true);
     }
     /// <summary>File facts for the status bar: line counts, encoding and line-ending style per side.
     /// Cleared on the folder tab so directory view does not keep the last file's stats/hunks.</summary>
@@ -542,53 +538,21 @@ public partial class MainWindow : Window
         UpdateEditState();
         if (!text) UpdateFolderSelectionStatus();   // back on the Folder tab: describe the selection again
     }
-    /// <summary>Recomputes the rows of the folder grids from the status filter, the name filter
-    /// and the expand state, keeping each side's own selection. The lists keep their row visuals
-    /// and only point them at the nodes now at each position.</summary>
-    private void RefreshFolderRows(FolderNode? selected = null)
+    /// <summary>The folder view computed its rows again — a filter, a folder opened or closed, a
+    /// scan found more, another tree. The lists take the new rows and keep their row visuals: each
+    /// one only points at the node now at its position.</summary>
+    private void FolderRowsChanged(object? sender, EventArgs e)
     {
-        if (!_ready || _tree is null) return;
-        selected ??= LeftFolders.SelectedItem as FolderNode;
-        var nameFilter = CurrentFolderNameFilter();
-        _folderRows.Clear();
-        _folderRows.AddRange(_tree.Visible(FolderFilter.SelectedIndex, nameFilter));
-        _syncFolderSelection = true;
-        LeftFolders.SetRows(_folderRows); RightFolders.SetRows(_folderRows);
-        // 两侧各自保留自己的选择(仍在可见行内);此前统一到同一行会抹掉跨文件选择的一侧。
-        FolderNode? Pick(FolderNode? current, FolderNode? fallback) =>
-            current is not null && _folderRows.Contains(current) ? current
-            : fallback is not null && _folderRows.Contains(fallback) ? fallback
-            : _folderRows.Count > 0 ? _folderRows[0] : null;
-        LeftFolders.SelectedItem = Pick(LeftFolders.SelectedItem as FolderNode, selected);
-        RightFolders.SelectedItem = Pick(RightFolders.SelectedItem as FolderNode, selected);
-        _syncFolderSelection = false;
+        LeftFolders.SetRows(Folder.Rows); RightFolders.SetRows(Folder.Rows);
         UpdateFolderSummary();
-        if (nameFilter.Error is not null)
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Text(nameFilter.Error);
+        if (Folder.FilterError is not null)
+            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Text(Folder.FilterError);
     }
-    private FolderNameFilter CurrentFolderNameFilter() =>
-        FolderNameFilter.Create(FolderSearch.Text, FolderSearchRegex.IsChecked == true);
-    private void FolderFilterChanged(object sender, SelectionChangedEventArgs e) { RefreshFolderRows(); ScrollFoldersToTop(); }
-    private void FolderSearchChanged(object sender, TextChangedEventArgs e) { RefreshFolderRows(); ScrollFoldersToTop(); }
-    /// <summary>A changed filter starts a new result at the top; refreshing for other reasons
-    /// (progressive scan, expand/collapse) must not pull the user back up.</summary>
+    /// <summary>A changed filter starts a new result at the top; the rows changing for other
+    /// reasons (a scan, a folder opened) must not pull the user back up.</summary>
     private void ScrollFoldersToTop()
     {
-        if (!_ready || _tree is null) return;   // the XAML raises the filter events while the window is still being built
         LeftFolders.ScrollToTop(); RightFolders.ScrollToTop();
-    }
-    private void FolderSearchRegexChanged(object sender, RoutedEventArgs e) => RefreshFolderRows();
-    private void ClearFolderSearch(object sender, RoutedEventArgs e) => FolderSearch.Clear();
-    private void ExpandAll(object sender, RoutedEventArgs e) { if (_tree is null) return; foreach (var node in _tree.All) node.IsExpanded = true; RefreshFolderRows(); }
-    private void CollapseAll(object sender, RoutedEventArgs e) { if (_tree is null) return; foreach (var node in _tree.All) node.IsExpanded = false; RefreshFolderRows(); }
-    private void ToggleFolder(FolderNode node) { if (!node.IsDirectory) return; node.IsExpanded = !node.IsExpanded; RefreshFolderRows(node); }
-    private void SetFolderExpanded(FolderNode node, bool expanded) { if (!node.IsDirectory || node.IsExpanded == expanded) return; node.IsExpanded = expanded; RefreshFolderRows(node); }
-    /// <summary>A row the user asked to open: a folder opens and closes in place, a file opens
-    /// by the pairing of <see cref="OpenSelectedFiles"/> — the row is selected on its side by then.</summary>
-    private async void ActivateRow(FolderNode node)
-    {
-        if (node.IsDirectory) { ToggleFolder(node); return; }
-        await OpenSelectedFiles();
     }
     private void FolderSelectionChanged(object? sender, EventArgs e)
     {
@@ -601,8 +565,7 @@ public partial class MainWindow : Window
 
     private void UpdateFolderSelectionStatus()
     {
-        var left = LeftFolders.SelectedItem as FolderNode;
-        var right = RightFolders.SelectedItem as FolderNode;
+        FolderNode? left = Folder.Left.Primary, right = Folder.Right.Primary;
         if (FolderOpenPlan.IsCrossPair(left, right))
             StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_will_compare", left!.Name, right!.Name);
         else if (left is FolderNode node || right is FolderNode)
@@ -616,16 +579,14 @@ public partial class MainWindow : Window
         if (target is null) return;
         _syncFolderScroll = true; target.ScrollToVerticalOffset(source.VerticalOffset); _syncFolderScroll = false;
     }
-    private async void OpenSelectedClick(object sender, RoutedEventArgs e) => await OpenSelectedFiles();
+    private void OpenSelectedClick(object sender, RoutedEventArgs e) => Folder.RequestOpen();
 
-    /// <summary>Opens the left/right folder selections as <see cref="FolderOpenPlan"/> decides:
-    /// different files picked on the two sides → cross-name compare; same or single-side
-    /// selection → paired open by relative path; a folder picked alone → open or close it.</summary>
-    private async Task OpenSelectedFiles()
+    /// <summary>Opens what the folder view asked for, as <see cref="FolderOpenPlan"/> decided: two
+    /// files picked on the two sides are compared with each other, one file opens by its own path.
+    /// A folder picked alone never comes here — the view model opens and closes it itself.</summary>
+    private async Task OpenFolderPlanAsync(FolderOpenPlan plan)
     {
-        FolderOpenPlan plan = FolderOpenPlan.For(LeftFolders.SelectedItem, RightFolders.SelectedItem);
-        if (plan.Open == FolderOpen.ToggleFolder) ToggleFolder(plan.Left!);
-        else if (plan.Open == FolderOpen.Pair) await OpenFilePair(plan.Left!, plan.Right!);
+        if (plan.Open == FolderOpen.Pair) await OpenFilePair(plan.Left!, plan.Right!);
         else if (plan.Open == FolderOpen.OneFile) await OpenNode(plan.Left!);
     }
 
@@ -652,8 +613,8 @@ public partial class MainWindow : Window
             relativePath: pairedSamePath ? leftNode.RelativePath : leftNode.Name + " ↔ " + rightNode.Name,
             knownError: pairedSamePath ? leftNode.File : null, sourceNode: leftNode);
         if (!loaded || !pairedSamePath) return;
-        _syncFolderSelection = true;
-        LeftFolders.SelectedItem = RightFolders.SelectedItem = leftNode;
+        _syncFolderSelection = true;   // the status line stays on what it says: the selection did not move by hand
+        Folder.Left.Select(leftNode); Folder.Right.Select(leftNode);
         _syncFolderSelection = false;
     }
 
@@ -1009,7 +970,7 @@ public partial class MainWindow : Window
     {
         if (FolderView.Visibility == Visibility.Visible)
         {
-            var changed = _folderRows.Where(n => !n.IsDirectory && n.Status != FileStatus.Equal).ToArray();
+            var changed = FolderRows.Where(n => !n.IsDirectory && n.Status != FileStatus.Equal).ToArray();
             if (changed.Length == 0) return;
             int index = Array.IndexOf(changed, LeftFolders.SelectedItem as FolderNode);
             if (index < 0) index = direction > 0 ? -1 : 0;
@@ -1025,7 +986,7 @@ public partial class MainWindow : Window
     private async void NextFile(object sender, RoutedEventArgs e) => await NavigateFile(1);
     private async Task NavigateFile(int direction)
     {
-        var files = _folderRows.Where(n => !n.IsDirectory).ToArray(); if (files.Length == 0) return;
+        var files = FolderRows.Where(n => !n.IsDirectory).ToArray(); if (files.Length == 0) return;
         int index = Array.IndexOf(files, _currentNode);
         if (index < 0) index = direction > 0 ? -1 : 0;
         var node = files[(index + direction + files.Length) % files.Length];
@@ -1256,19 +1217,19 @@ public partial class MainWindow : Window
                 }
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                 if (screenshot is not null) SaveScreenshot(screenshot);
-                var folder = _folderRows.FirstOrDefault(n => n.IsDirectory);
+                var folder = FolderRows.FirstOrDefault(n => n.IsDirectory);
                 if (folder is not null)
                 {
-                    if (!folder.IsExpanded) ToggleFolder(folder); // trees start collapsed
-                    int expanded = _folderRows.Count; ToggleFolder(folder);
-                    if (_folderRows.Count >= expanded) throw new InvalidOperationException("Collapse did not hide descendants.");
-                    ToggleFolder(folder);
+                    if (!folder.IsExpanded) Folder.Toggle(folder); // trees start collapsed
+                    int expanded = FolderRows.Count; Folder.Toggle(folder);
+                    if (FolderRows.Count >= expanded) throw new InvalidOperationException("Collapse did not hide descendants.");
+                    Folder.Toggle(folder);
                 }
-                ExpandAll(this, new RoutedEventArgs()); // need nested files visible for open/tab checks
+                Folder.ExpandAll(); // need nested files visible for open/tab checks
                 FolderFilter.SelectedIndex = 1;
-                if (_folderRows.Any(n => !n.IsDirectory && n.Status == FileStatus.Equal)) throw new InvalidOperationException("Difference filter failed.");
+                if (FolderRows.Any(n => !n.IsDirectory && n.Status == FileStatus.Equal)) throw new InvalidOperationException("Difference filter failed.");
                 FolderFilter.SelectedIndex = 0;
-                var node = _folderRows.FirstOrDefault(n => !n.IsDirectory && n.Status == FileStatus.Modified && n.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) ?? _folderRows.First(n => !n.IsDirectory);
+                var node = FolderRows.FirstOrDefault(n => !n.IsDirectory && n.Status == FileStatus.Modified && n.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) ?? FolderRows.First(n => !n.IsDirectory);
                 LeftFolders.SelectedItem = node;
                 await OpenNode(node);
                 if (_textFile is null) throw new InvalidOperationException("Opening directory file failed.");
@@ -1278,8 +1239,8 @@ public partial class MainWindow : Window
                 if (!string.Equals(_textSessions[0].LeftPath, firstLeft, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("First text tab stored the wrong left path.");
                 // Second distinct file must open as an independent tab (not reuse/clobber the first).
-                var node2 = _folderRows.FirstOrDefault(n => !n.IsDirectory && !ReferenceEquals(n, node) && n.Status != FileStatus.Equal)
-                    ?? _folderRows.FirstOrDefault(n => !n.IsDirectory && !ReferenceEquals(n, node));
+                var node2 = FolderRows.FirstOrDefault(n => !n.IsDirectory && !ReferenceEquals(n, node) && n.Status != FileStatus.Equal)
+                    ?? FolderRows.FirstOrDefault(n => !n.IsDirectory && !ReferenceEquals(n, node));
                 if (node2 is not null)
                 {
                     await OpenNode(node2);
@@ -1355,7 +1316,7 @@ public partial class MainWindow : Window
             _ready = false; TextFilter.SelectedIndex = 0; _ready = true; await RebuildPresentation();
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             if (screenshot is not null) SaveScreenshot(screenshot);
-            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "smoke-result.json"), System.Text.Json.JsonSerializer.Serialize(new { success = true, folderRows = _folderRows.Count, alignedRows = _presentation?.Rows.Count, hunks = _presentation?.Hunks.Count }));
+            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "smoke-result.json"), System.Text.Json.JsonSerializer.Serialize(new { success = true, folderRows = FolderRows.Count, alignedRows = _presentation?.Rows.Count, hunks = _presentation?.Hunks.Count }));
             // 标签页批量关闭回归:关闭其他只剩当前 → 关闭全部必须落在一个两侧空白的比较页上。
             if (_textSessions.Count >= 2)
             {

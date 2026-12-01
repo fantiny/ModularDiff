@@ -16,13 +16,14 @@ namespace ModularDiff.Gui.Controls;
 /// else in a filtering pass combined.
 /// </summary>
 /// <remarks>
-/// Selection is the extended selection of a grid (click, Ctrl+click, Shift+click, the arrow,
-/// page and home/end keys with an optional Shift); the column titles come in through
-/// <see cref="Header"/> and stay aligned with the rows.
+/// The list keeps no state of its own. The rows are whatever it is given (<see cref="SetRows"/>),
+/// the selection is a <see cref="FolderSelection"/> it is handed (<see cref="Selection"/>): it
+/// draws it and forwards the gestures to it — a click selects, Ctrl toggles, Shift takes the
+/// range from the anchor, the arrow, page and home/end keys move by rows, with an optional Shift.
 /// The gestures that do more than select — a double-click, Enter, a click on a folder's arrow,
-/// → and ← on a folder — do not act themselves: each runs a command the view binds
-/// (<see cref="ActivateCommand"/>, <see cref="ExpandCommand"/>, <see cref="CollapseCommand"/>)
-/// with the row's node, so what a gesture comes to is decided outside the list.
+/// → and ← on a folder — run a command the view binds (<see cref="ActivateCommand"/>,
+/// <see cref="ExpandCommand"/>, <see cref="CollapseCommand"/>) with the row's node. The column
+/// titles come in through <see cref="Header"/> and stay aligned with the rows.
 /// </remarks>
 [TemplatePart(Name = "PART_Scroll", Type = typeof(ScrollViewer))]
 [TemplatePart(Name = "PART_Rows", Type = typeof(FolderRowHost))]
@@ -64,13 +65,12 @@ public sealed class FolderList : Control
     private ScrollViewer? _scroll;
     private TranslateTransform? _headerShift;
     private IReadOnlyList<FolderNode> _rows = [];
-    private readonly List<FolderNode> _selection = [];
-    private int _anchor = -1;   // fixed end of a Shift+click / Shift+arrow range
+    private FolderSelection _selection = new();
 
     public FolderList()
     {
         Focusable = true;
-        SelectedItems = new SelectionList(this);
+        _selection.Changed += SelectionChangedByHand;
     }
 
     /// <summary>The column titles, as a visual. It is a logical child, so it takes part in
@@ -93,33 +93,44 @@ public sealed class FolderList : Control
     /// <summary>The rows, in the order they are shown.</summary>
     public IReadOnlyList<FolderNode> Rows => _rows;
 
-    /// <summary>The primary selected node: the one the keyboard acts on.</summary>
-    public FolderNode? SelectedItem
+    /// <summary>The selection this list shows: the view model's, so that the list and everything
+    /// else agree on it. Gestures change it; <see cref="SelectedItem"/> and <see cref="SelectedItems"/>
+    /// read and change the same one.</summary>
+    public FolderSelection Selection
     {
-        get => _selection.FirstOrDefault();
+        get => _selection;
         set
         {
-            int index = value is null ? -1 : IndexOf(value);
-            if (index < 0) { if (_selection.Count > 0) SetSelection([], -1); }   // as in a grid: a node that is not listed selects nothing
-            else SetSelection([value!], index);
+            if (ReferenceEquals(value, _selection)) return;
+            _selection.Changed -= SelectionChangedByHand;
+            _selection = value;
+            _selection.Changed += SelectionChangedByHand;
+            _host?.InvalidateMeasure();
         }
     }
 
-    /// <summary>Every selected node. Editing it keeps the rows and the status line in step.</summary>
-    public ICollection<FolderNode> SelectedItems { get; }
+    /// <summary>The primary selected node: the one the keyboard acts on.</summary>
+    public FolderNode? SelectedItem
+    {
+        get => _selection.Primary;
+        set
+        {
+            // As in a grid: a node that is not listed selects nothing.
+            if (value is null || IndexOf(value) < 0) _selection.Clear();
+            else _selection.Select(value);
+        }
+    }
 
-    public event EventHandler? SelectionChanged;
+    /// <summary>Every selected node. Editing it changes the selection — the rows and whoever else
+    /// listens to it follow.</summary>
+    public ICollection<FolderNode> SelectedItems => _selection;
 
     /// <summary>Shows <paramref name="rows"/> in order. The pooled rows take over the nodes now at
-    /// their positions; a selection of nodes that are gone goes away with them.</summary>
+    /// their positions.</summary>
     public void SetRows(IReadOnlyList<FolderNode> rows)
     {
         _rows = rows;
         _host?.InvalidateMeasure();
-        // Rows.Contains is linear. A selection kept across a large list — everything selected in a tree
-        // of 100,000 files — would otherwise cost their product, seconds per keystroke, to drop what is gone.
-        HashSet<FolderNode>? listed = (long)_selection.Count * rows.Count > 1_000_000 ? new HashSet<FolderNode>(rows) : null;
-        if (_selection.RemoveAll(node => !(listed?.Contains(node) ?? rows.Contains(node))) > 0) SelectionEdited();
     }
 
     public void ScrollIntoView(FolderNode node)
@@ -149,7 +160,9 @@ public sealed class FolderList : Control
     }
 
     internal bool IsSelected(FolderNode node) => _selection.Contains(node);
-    internal bool IsCurrent(FolderNode node) => IsKeyboardFocusWithin && ReferenceEquals(SelectedItem, node);
+    internal bool IsCurrent(FolderNode node) => IsKeyboardFocusWithin && ReferenceEquals(_selection.Primary, node);
+
+    private void SelectionChangedByHand(object? sender, EventArgs e) => _host?.InvalidateMeasure();
 
     public override void OnApplyTemplate()
     {
@@ -181,9 +194,10 @@ public sealed class FolderList : Control
         if (e.Handled) return;
         Focus();
         FolderNode? node = RowAt(e);
-        if (node is null) { if (_selection.Count > 0) SetSelection([], -1); return; }   // beside the rows
-        // The folder's arrow opens or closes the folder; it does not touch the selection.
-        if (node.IsDirectory && e.OriginalSource is DependencyObject pressed && GetIsExpander(pressed))
+        if (node is null) { _selection.Clear(); return; }   // beside the rows
+        // The folder's arrow opens or closes the folder; it does not touch the selection. It is found
+        // by where the press landed, not by what was hit: under mouse capture there is nothing hit.
+        if (node.IsDirectory && _host is not null && _host.ArrowBounds(node) is { } arrow && arrow.Contains(e.GetPosition(_host)))
         {
             e.Handled = true;
             ActivateCommand?.Execute(node);
@@ -198,18 +212,10 @@ public sealed class FolderList : Control
             ActivateCommand?.Execute(node);
             return;
         }
-        int index = IndexOf(node);
         var modifiers = Keyboard.Modifiers;
-        if ((modifiers & ModifierKeys.Control) != 0)
-        {
-            var toggled = _selection.ToList();   // toggle this row, keep the others
-            if (!toggled.Remove(node)) toggled.Add(node);
-            SetSelection(toggled, index);
-        }
-        else if ((modifiers & ModifierKeys.Shift) != 0 && _anchor >= 0)
-            SetSelection(Range(Math.Min(_anchor, index), Math.Max(_anchor, index)), _anchor);
-        else
-            SetSelection([node], index);
+        if ((modifiers & ModifierKeys.Control) != 0) _selection.Toggle(node);
+        else if ((modifiers & ModifierKeys.Shift) != 0) _selection.ExtendTo(node, _rows);
+        else _selection.Select(node);
         e.Handled = true;
     }
 
@@ -228,7 +234,7 @@ public sealed class FolderList : Control
         if (e.Key == Key.A && (modifiers & ModifierKeys.Control) != 0)   // as in a grid: select every row
         {
             e.Handled = true;
-            SetSelection(_rows.ToList(), _anchor);
+            _selection.Set(_rows, _selection.Anchor);
             return;
         }
         // The list keeps ← and →: on a folder they ask to close and to open it; on a file there is
@@ -246,7 +252,7 @@ public sealed class FolderList : Control
             ActivateCommand?.Execute(row);
             return;
         }
-        int current = _anchor >= 0 ? Math.Min(_anchor, _rows.Count - 1) : -1;   // nothing selected yet: the keys enter at the top
+        int current = _selection.Anchor is { } anchor ? IndexOf(anchor) : -1;   // -1: nothing to start from, the keys enter at the top
         int page = _host is null ? 1 : Math.Max(1, _host.RowCount - 1);
         int target = e.Key switch
         {
@@ -260,9 +266,8 @@ public sealed class FolderList : Control
         };
         if (target < 0) return;
         e.Handled = true;
-        bool extend = (modifiers & ModifierKeys.Shift) != 0;
-        if (extend && _anchor >= 0) SetSelection(Range(Math.Min(_anchor, target), Math.Max(_anchor, target)), _anchor);
-        else SetSelection([_rows[target]], target);
+        if ((modifiers & ModifierKeys.Shift) != 0 && current >= 0) _selection.ExtendTo(_rows[target], _rows);
+        else _selection.Select(_rows[target]);
         _host?.BringRowIntoView(target);
     }
 
@@ -295,37 +300,5 @@ public sealed class FolderList : Control
             if (gutter != ScrollGutter) SetValue(ScrollGutterProperty, gutter);
         }
         if (_headerShift is not null) _headerShift.X = -(_host?.HorizontalOffset ?? 0);
-    }
-
-    private List<FolderNode> Range(int from, int to) => _rows.Skip(from).Take(to - from + 1).ToList();
-
-    private void SetSelection(List<FolderNode> nodes, int anchor)
-    {
-        _selection.Clear();
-        _selection.AddRange(nodes);
-        _anchor = anchor;
-        _host?.InvalidateMeasure();
-        SelectionChanged?.Invoke(this, EventArgs.Empty);
-    }
-
-    private void SelectionEdited()
-    {
-        _anchor = SelectedItem is { } primary ? IndexOf(primary) : -1;
-        SetSelection(_selection.ToList(), _anchor);
-    }
-
-    /// <summary>The <see cref="SelectedItems"/> of a grid: an editable collection whose edits go
-    /// through the list, so rows and listeners follow.</summary>
-    private sealed class SelectionList(FolderList owner) : ICollection<FolderNode>
-    {
-        public int Count => owner._selection.Count;
-        public bool IsReadOnly => false;
-        public void Add(FolderNode item) { if (!owner._selection.Contains(item)) { owner._selection.Add(item); owner.SelectionEdited(); } }
-        public void Clear() { if (owner._selection.Count > 0) { owner._selection.Clear(); owner.SelectionEdited(); } }
-        public bool Remove(FolderNode item) { if (!owner._selection.Remove(item)) return false; owner.SelectionEdited(); return true; }
-        public bool Contains(FolderNode item) => owner._selection.Contains(item);
-        public void CopyTo(FolderNode[] array, int arrayIndex) => owner._selection.CopyTo(array, arrayIndex);
-        public IEnumerator<FolderNode> GetEnumerator() => owner._selection.GetEnumerator();
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

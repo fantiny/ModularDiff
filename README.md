@@ -58,13 +58,13 @@ dotnet run --project tests/ModularDiff.Tests -c Release -- <插件目录>       
 dotnet run --project cross-platform/ModularDiff.Desktop.Tests -c Release -- <插件目录>       # 跨平台界面（无头渲染）
 ```
 
-核心测试套件在 WPF GUI 已构建时会一并检查它的界面逻辑（目录树、语言引擎）。这部分在 macOS / Linux 上也能运行，前提是先构建一次 GUI：
+核心测试套件在 WPF GUI 已构建时会一并检查它的界面逻辑（目录树、目录视图的状态——显示哪些行、过滤、展开、两侧选择与打开规则——语言引擎）。这部分在 macOS / Linux 上也能运行，前提是先构建一次 GUI：
 
 ```bash
 dotnet build windows/ModularDiff.Gui/ModularDiff.Gui.csproj -p:EnableWindowsTargeting=true
 ```
 
-GUI 未构建时这部分显示 SKIP；GUI 程序集比源码旧时测试会失败，提示先重新构建。WPF 窗口本身的冒烟测试只能在 Windows 上运行（`tests/cli-smoke.ps1 -Gui`）。
+GUI 未构建时这部分显示 SKIP；GUI 程序集比源码旧时测试会失败，提示先重新构建。WPF 窗口本身的冒烟测试只能在 Windows 上运行（`tests/cli-smoke.ps1 -Gui`），其中的目录视图冒烟会用真实的鼠标与键盘消息操作窗口，不移动你的鼠标指针。
 
 CLI 用法：
 

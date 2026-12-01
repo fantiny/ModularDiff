@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -11,25 +12,22 @@ using ModularDiff.Gui.Controls;
 namespace ModularDiff.Gui;
 
 /// <summary>
-/// Real pointer and key input for the smoke runs. A <c>RoutedEventArgs</c> raised in code carries
-/// no position — <c>GetPosition</c> answers with wherever the pointer last was — and no modifier
+/// Pointer and key input for the smoke runs. A <c>RoutedEventArgs</c> raised in code carries no
+/// position — <c>GetPosition</c> answers with wherever the pointer last was — and no modifier
 /// state. These post the window messages the system itself delivers, with the coordinates in
 /// <c>lParam</c> and the modifiers in the UI thread's keyboard state, so the gesture handlers see
-/// a click where the smoke says, with the keys it says held. For the length of a click the user's
-/// pointer is moved onto the window and is put back where it was.
+/// a click where the smoke says, with the keys it says held. The user's pointer is not touched:
+/// the mouse is captured for the click, which is what makes WPF accept the message. Under capture
+/// WPF takes the captured element for what was hit, so the position decides everything — a
+/// button, which needs the pointer on it, is clicked through its own <c>OnClick</c> instead.
 /// </summary>
 public partial class MainWindow
 {
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, int message, nuint parameter, nint data);
     [DllImport("user32.dll")] private static extern bool SetKeyboardState(byte[] state);
     [DllImport("user32.dll")] private static extern bool GetKeyboardState(byte[] state);
-    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
     [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint code, uint type);
     [DllImport("user32.dll")] private static extern uint GetDoubleClickTime();
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativePoint { public int X, Y; }
 
     private const int MouseMoveMessage = 0x0200, LeftButtonDown = 0x0201, LeftButtonUp = 0x0202, KeyDownMessage = 0x0100, KeyUpMessage = 0x0101;
     private const byte KeyHeld = 0x80, VirtualShift = 0x10, VirtualControl = 0x11, VirtualLeftShift = 0xA0, VirtualLeftControl = 0xA2;
@@ -72,18 +70,15 @@ public partial class MainWindow
         double scale = VisualTreeHelper.GetDpi(RootLayout).DpiScaleX;
         int x = (int)(client.X * scale), y = (int)(client.Y * scale);
         nint packed = (nint)((ushort)x | ((ushort)y << 16));
-        var origin = RootLayout.PointToScreen(new Point(0, 0));   // the client area's corner, in screen pixels
         var held = new byte[256];
         GetKeyboardState(held);
         var pressed = (byte[])held.Clone();
-        GetCursorPos(out NativePoint cursor);
         IntPtr window = new WindowInteropHelper(this).Handle;
+        // WPF drops a pointer message when the pointer is not over its window — unless the mouse is
+        // captured. Capturing takes the place of moving the user's pointer.
+        Mouse.Capture(target);
         try
         {
-            // WPF answers a pointer message only while the pointer is over its window, and finds what
-            // the pointer is on from the pointer's own position — never from the message. So the
-            // pointer is put on the point for the click, and back where the user had it afterwards.
-            SetCursorPos((int)origin.X + x, (int)origin.Y + y);
             WithModifiers(pressed, modifiers);
             PostMessage(window, MouseMoveMessage, 0, packed);   // as when the pointer arrives, just before it is pressed
             await Pump();
@@ -95,7 +90,7 @@ public partial class MainWindow
             }
             _lastClick = Environment.TickCount;
         }
-        finally { SetKeyboardState(held); SetCursorPos(cursor.X, cursor.Y); }
+        finally { SetKeyboardState(held); Mouse.Capture(null); }
     }
 
     private int _lastClick = int.MinValue / 2;   // tick count of the last click posted
@@ -111,6 +106,13 @@ public partial class MainWindow
         PostMessage(window, KeyUpMessage, (nuint)virtualKey, release);
         await Pump();
     }
+
+    /// <summary>Clicks a button without a pointer: <c>ButtonBase.OnClick</c> is what a click ends
+    /// in — it raises Click and runs the command the button is bound to. The automation peer's
+    /// Invoke is not enough: it raises Click and leaves the command alone.</summary>
+    private static void Invoke(Button button) =>
+        typeof(ButtonBase).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(button, null);
 
     private static void WithModifiers(byte[] state, ModifierKeys modifiers)
     {
