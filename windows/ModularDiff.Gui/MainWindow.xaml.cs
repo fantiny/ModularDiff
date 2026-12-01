@@ -55,7 +55,6 @@ public partial class MainWindow : Window
     private string _folderProgressActivity = "";
     private volatile bool _folderUiDirty;
     private IDisposable? _folderUiTimer;
-    private double _codeFontSize = 14;
     private static int _windowCount;
     private sealed record ModuleChoice(string? Id, string DisplayName);
 
@@ -117,6 +116,17 @@ public partial class MainWindow : Window
         Folder.FilterChanged += (_, _) => ScrollFoldersToTop();
         Folder.Left.Changed += FolderSelectionChanged; Folder.Right.Changed += FolderSelectionChanged;
         Folder.OpenRequested += (_, plan) => _ = OpenFolderPlanAsync(plan);
+        ViewModel.Text.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(TextViewModel.CodeFontSize))
+            {
+                _syncText = true; LeftCode.Zoom(ViewModel.Text.CodeFontSize); RightCode.Zoom(ViewModel.Text.CodeFontSize); _syncText = false; UpdateOverview();
+            }
+            else if (e.PropertyName == nameof(TextViewModel.IsReplaceVisible) && ViewModel.Text.IsReplaceVisible)
+            {
+                ReplaceBox.Focus(); ReplaceBox.SelectAll();
+            }
+        };
         _ready = true;
         LocalizeUI();   // plugin lists and state-derived labels exist only after initialization
         if (double.TryParse(Arg("--smoke-width"), out double width)) Width = Math.Max(MinWidth, width);
@@ -1017,9 +1027,6 @@ public partial class MainWindow : Window
         bool wrap = WrapToggle.IsChecked == true;
         LeftCode.WrapLines = RightCode.WrapLines = wrap;
     }
-    private void ZoomOut(object sender, RoutedEventArgs e) => Zoom(-1);
-    private void ZoomIn(object sender, RoutedEventArgs e) => Zoom(1);
-    private void Zoom(int delta) { _codeFontSize = Math.Clamp(_codeFontSize + delta, 10, 24); _syncText = true; LeftCode.Zoom(_codeFontSize); RightCode.Zoom(_codeFontSize); _syncText = false; UpdateOverview(); }
     private async void FindNextClick(object sender, RoutedEventArgs e) => await FindNext();
     private async void FindKeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) { e.Handled = true; await FindNext(); } }
     private async Task FindNext()
@@ -1037,12 +1044,6 @@ public partial class MainWindow : Window
         Status.Text = Lang.Get("status_not_found_query", FindBox.Text);
     }
 
-    private void ReplaceToggleChanged(object sender, RoutedEventArgs e)
-    {
-        bool show = ReplaceToggle.IsChecked == true;
-        ReplaceBox.Visibility = ReplaceOneButton.Visibility = ReplaceAllButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (show) { ReplaceBox.Focus(); ReplaceBox.SelectAll(); }
-    }
     private async void ReplaceKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter) { e.Handled = true; await ReplaceNext(); }

@@ -1,5 +1,6 @@
 using ModularDiff.Presentation.Folders;
 using ModularDiff.Presentation.Tabs;
+using ModularDiff.Presentation.Text;
 
 namespace ModularDiff.Presentation.Shell;
 
@@ -11,10 +12,11 @@ namespace ModularDiff.Presentation.Shell;
 /// </summary>
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
-    public MainViewModel(FolderViewModel folder, TabsViewModel tabs, StatusBarViewModel status, LanguageViewModel language, IDialogService dialogs, IUiDispatcher dispatcher, IWindowService windows)
+    public MainViewModel(FolderViewModel folder, TabsViewModel tabs, TextViewModel text, StatusBarViewModel status, LanguageViewModel language, IDialogService dialogs, IUiDispatcher dispatcher, IWindowService windows)
     {
         Folder = folder;
         Tabs = tabs;
+        Text = text;
         Status = status;
         Language = language;
         Dialogs = dialogs;
@@ -28,6 +30,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The open file-comparison tabs and the active tab.</summary>
     public TabsViewModel Tabs { get; }
+
+    /// <summary>The text/hex/picture comparison view's state and commands.</summary>
+    public TextViewModel Text { get; }
 
     /// <summary>Every line of text the window shows about its state.</summary>
     public StatusBarViewModel Status { get; }

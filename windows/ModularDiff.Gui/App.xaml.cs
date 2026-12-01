@@ -66,6 +66,7 @@ public partial class App : Application
         services.AddSingleton<IWindowService, WpfWindowService>();
         services.AddTransient<FolderViewModel>();
         services.AddTransient<TabsViewModel>();
+        services.AddTransient<TextViewModel>();
         services.AddTransient<StatusBarViewModel>();
         services.AddTransient<LanguageViewModel>();
         services.AddTransient<MainViewModel>();

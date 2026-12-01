@@ -6,6 +6,7 @@ using ModularDiff.Presentation.Abstractions;
 using ModularDiff.Presentation.Folders;
 using ModularDiff.Presentation.Shell;
 using ModularDiff.Presentation.Tabs;
+using ModularDiff.Presentation.Text;
 using static ModularDiff.Contracts.FileStatus;
 using Lang = ModularDiff.Presentation.Localization.Lang;
 
@@ -403,7 +404,7 @@ internal static class PresentationTests
         {
             var dialogs = new StubDialogService { FilePick = "/tmp/picked.txt", FolderPick = "/tmp/picked-dir" };
             var windows = new StubWindowService();
-            using var vm = new MainViewModel(new FolderViewModel(), new TabsViewModel(), new StatusBarViewModel(), new LanguageViewModel(), dialogs, new ImmediateDispatcher(), windows);
+            using var vm = new MainViewModel(new FolderViewModel(), new TabsViewModel(), new TextViewModel(), new StatusBarViewModel(), new LanguageViewModel(), dialogs, new ImmediateDispatcher(), windows);
 
             Check(vm.IsFolderView && !vm.IsTextView, "starts on folder view");
             var changed = new List<string?>();
@@ -437,6 +438,14 @@ internal static class PresentationTests
             Check(!tabA.IsActive && tabB.IsActive, "switching active tab updates IsActive on both");
             vm.Tabs.Remove(tabB);
             Check(vm.Tabs.Active is null && vm.Tabs.Sessions.Count == 1, "removing the active tab clears Active");
+
+            // TextViewModel zoom commands clamp to [10, 24] and surface flags follow Surface.
+            for (int i = 0; i < 20; i++) vm.Text.ZoomInCommand.Execute(null);
+            Check(vm.Text.CodeFontSize == 24, "ZoomIn clamps at 24");
+            for (int i = 0; i < 30; i++) vm.Text.ZoomOutCommand.Execute(null);
+            Check(vm.Text.CodeFontSize == 10, "ZoomOut clamps at 10");
+            vm.Text.Surface = TextSurfaceMode.Hex;
+            Check(vm.Text.IsHexVisible && !vm.Text.IsPictureVisible && !vm.Text.IsEmptyVisible, "Surface drives visibility flags");
             return Task.CompletedTask;
         });
 

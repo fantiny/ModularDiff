@@ -5,5 +5,6 @@ global using ModularDiff.Presentation.Abstractions;
 global using ModularDiff.Presentation.Folders;
 global using ModularDiff.Presentation.Shell;
 global using ModularDiff.Presentation.Tabs;
+global using ModularDiff.Presentation.Text;
 global using ModularDiff.Presentation.Localization;
 global using Lang = ModularDiff.Presentation.Localization.Lang;
