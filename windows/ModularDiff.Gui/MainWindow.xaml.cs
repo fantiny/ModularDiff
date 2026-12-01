@@ -29,6 +29,12 @@ public partial class MainWindow : Window
     private ComparisonRequest? _rootRequest;
     private FolderTree? _tree;
     private readonly List<FolderNode> _folderRows = [];
+    /// <summary>What the folder lists' gestures call — FolderList binds these and decides nothing
+    /// itself: a double-click, Enter or a folder's arrow (<see cref="ActivateFolderRow"/>), and →
+    /// and ← on a folder. Made in the constructor, before the XAML binds them.</summary>
+    public ICommand ActivateFolderRow { get; }
+    public ICommand ExpandFolderRow { get; }
+    public ICommand CollapseFolderRow { get; }
     private FolderNode? _currentNode;
     /// <summary>Sticky left/right file picks for BC-style cross-name compare. Survives the
     /// non-Ctrl first click of a double-click so Open still uses the independent pair.</summary>
@@ -63,6 +69,11 @@ public partial class MainWindow : Window
     public MainWindow(string[] arguments)
     {
         _arguments = arguments;
+        // Before InitializeComponent: the lists bind these while the XAML loads, and a plain property
+        // announces no later change.
+        ActivateFolderRow = new Controls.RelayCommand<FolderNode>(ActivateRow);
+        ExpandFolderRow = new Controls.RelayCommand<FolderNode>(node => SetFolderExpanded(node, true));
+        CollapseFolderRow = new Controls.RelayCommand<FolderNode>(node => SetFolderExpanded(node, false));
         InitializeComponent();
         int cascade = Interlocked.Increment(ref _windowCount) - 1;   // 新窗口级联偏移，避免完全叠加难发现
         Left = 70 + (cascade % 12) * 36; Top = 46 + (cascade % 12) * 30;
@@ -571,9 +582,13 @@ public partial class MainWindow : Window
     private void ExpandAll(object sender, RoutedEventArgs e) { if (_tree is null) return; foreach (var node in _tree.All) node.IsExpanded = true; RefreshFolderRows(); }
     private void CollapseAll(object sender, RoutedEventArgs e) { if (_tree is null) return; foreach (var node in _tree.All) node.IsExpanded = false; RefreshFolderRows(); }
     private void ToggleFolder(FolderNode node) { if (!node.IsDirectory) return; node.IsExpanded = !node.IsExpanded; RefreshFolderRows(node); }
-    private void FolderExpanderClick(object sender, MouseButtonEventArgs e)
+    private void SetFolderExpanded(FolderNode node, bool expanded) { if (!node.IsDirectory || node.IsExpanded == expanded) return; node.IsExpanded = expanded; RefreshFolderRows(node); }
+    /// <summary>A row the user asked to open: a folder opens and closes in place, a file opens
+    /// by the pairing of <see cref="OpenSelectedFiles"/> — the row is selected on its side by then.</summary>
+    private async void ActivateRow(FolderNode node)
     {
-        if ((sender as FrameworkElement)?.DataContext is FolderNode { IsDirectory: true } node) { ToggleFolder(node); e.Handled = true; }
+        if (node.IsDirectory) { ToggleFolder(node); return; }
+        await OpenSelectedFiles();
     }
     private void FolderSelectionChanged(object? sender, EventArgs e)
     {
@@ -588,16 +603,11 @@ public partial class MainWindow : Window
     {
         var left = LeftFolders.SelectedItem as FolderNode;
         var right = RightFolders.SelectedItem as FolderNode;
-        if (IsCrossPair(left, right))
+        if (FolderOpenPlan.IsCrossPair(left, right))
             StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_will_compare", left!.Name, right!.Name);
         else if (left is FolderNode node || right is FolderNode)
             StatusLabel.Text = (left ?? right)!.Description;
     }
-
-    private static bool IsCrossPair(FolderNode? left, FolderNode? right) =>
-        left is { IsDirectory: false } && right is { IsDirectory: false }
-        && left.LeftExists && right.RightExists
-        && !string.Equals(left.RelativePath, right.RelativePath, StringComparison.OrdinalIgnoreCase);
 
     private void FolderScrolled(object sender, ScrollChangedEventArgs e)
     {
@@ -606,51 +616,17 @@ public partial class MainWindow : Window
         if (target is null) return;
         _syncFolderScroll = true; target.ScrollToVerticalOffset(source.VerticalOffset); _syncFolderScroll = false;
     }
-    /// <summary>Second click of a double-click: open with the clicked row selected (the list
-    /// does not toggle the selection away under a double-click's second click).</summary>
-    private async void FolderPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ClickCount != 2 || e.ChangedButton != MouseButton.Left) return;
-        if (sender is not Controls.FolderList { } list || list.RowAt(e) is not FolderNode node) return;
-        e.Handled = true;
-        if (node.IsDirectory) { ToggleFolder(node); return; }
-        // 双击的行已在其所在格的选区内;打开语义统一交给 OpenSelectedFiles 按两侧各自选择解析
-        // (两侧不同文件 → 跨文件比较;仅一侧 → 相对路径配对)。
-        await OpenSelectedFiles();
-    }
-    private void FolderDoubleClick(object sender, MouseButtonEventArgs e)
-    {
-        // Opening is handled in PreviewMouseLeftButtonDown (ClickCount==2) so selection
-        // is not wiped; keep this handler to mark the event handled on the bubble route.
-        if (sender is Controls.FolderList { } list && list.RowAt(e) is not null)
-            e.Handled = true;
-    }
-    private async void FolderKeyDown(object sender, KeyEventArgs e)
-    {
-        if (sender is not Controls.FolderList { SelectedItem: FolderNode node }) return;
-        if (e.Key == Key.Enter) { e.Handled = true; if (node.IsDirectory) ToggleFolder(node); else await OpenSelectedFiles(); }
-        else if (node.IsDirectory && e.Key is Key.Left or Key.Right)
-        { node.IsExpanded = e.Key == Key.Right; RefreshFolderRows(node); e.Handled = true; }
-    }
     private async void OpenSelectedClick(object sender, RoutedEventArgs e) => await OpenSelectedFiles();
 
-    /// <summary>Opens the left/right folder selections. Different files picked on the two
-    /// sides (plain clicks — no modifier needed) → cross-name compare; same or single-side
-    /// selection → paired open by relative path.</summary>
+    /// <summary>Opens the left/right folder selections as <see cref="FolderOpenPlan"/> decides:
+    /// different files picked on the two sides → cross-name compare; same or single-side
+    /// selection → paired open by relative path; a folder picked alone → open or close it.</summary>
     private async Task OpenSelectedFiles()
     {
-        var leftNode = LeftFolders.SelectedItem as FolderNode;
-        var rightNode = RightFolders.SelectedItem as FolderNode;
-        if (leftNode is { IsDirectory: true } && (rightNode is null || ReferenceEquals(leftNode, rightNode)))
-        { ToggleFolder(leftNode); return; }
-        if (IsCrossPair(leftNode, rightNode))
-        {
-            await OpenFilePair(leftNode!, rightNode!);
-            return;
-        }
-        var node = leftNode is { IsDirectory: false } ? leftNode
-            : rightNode is { IsDirectory: false } ? rightNode : null;
-        if (node is not null) await OpenNode(node);
+        FolderOpenPlan plan = FolderOpenPlan.For(LeftFolders.SelectedItem, RightFolders.SelectedItem);
+        if (plan.Open == FolderOpen.ToggleFolder) ToggleFolder(plan.Left!);
+        else if (plan.Open == FolderOpen.Pair) await OpenFilePair(plan.Left!, plan.Right!);
+        else if (plan.Open == FolderOpen.OneFile) await OpenNode(plan.Left!);
     }
 
     private async Task OpenNode(FolderNode node)
@@ -1323,12 +1299,17 @@ public partial class MainWindow : Window
                         && !string.Equals(node.RelativePath, node2.RelativePath, StringComparison.OrdinalIgnoreCase))
                     {
                         SetView(false);
-                        // 走生产通路:两侧各自设 SelectedItem 触发 FolderSelectionChanged(与普通点击同一事件),再解析打开。
-                        LeftFolders.SelectedItem = node;
-                        RightFolders.SelectedItem = node2;
-                        await OpenSelectedFiles();
+                        UpdateLayout();
+                        // Through the gestures themselves, with real pointer messages: a click picks the left
+                        // file, a double-click picks the right one and opens the pair.
+                        await ClickRow(LeftFolders, node);
+                        await ClickRow(RightFolders, node2, clicks: 2);
                         string crossLeft = Path.Combine(_folderResult.LeftPath, node.RelativePath);
                         string crossRight = Path.Combine(_folderResult.RightPath, node2.RelativePath);
+                        await Until(() => TextView.Visibility == Visibility.Visible && _textSessions.Count >= 3
+                            && string.Equals(LeftPath.Text, crossLeft, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(RightPath.Text, crossRight, StringComparison.OrdinalIgnoreCase),
+                            "the double-clicked pair to open");
                         if (!string.Equals(LeftPath.Text, crossLeft, StringComparison.OrdinalIgnoreCase)
                             || !string.Equals(RightPath.Text, crossRight, StringComparison.OrdinalIgnoreCase))
                             throw new InvalidOperationException("Cross-name folder open did not load the selected left/right files.");

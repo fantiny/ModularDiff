@@ -167,6 +167,94 @@ public partial class MainWindow
             $"A file that turns into an error under its row, and the folders above it, must be redrawn (shows '{Glyph(fileRow)}', '{Glyph(libraryRow)}', '{Glyph(rootRow)}').");
         _tree.ApplyFileUpdate(new FileComparison(resolved.RelativePath, statusBefore, []), _folderResult.LeftPath, _folderResult.RightPath);
         ToggleFolder(rows[2]); ToggleFolder(rows[1]); ToggleFolder(rows[0]); UpdateLayout();   // back as the smoke found it
+        await FilterSmokeGestures();
+    }
+
+    /// <summary>The gestures on a row, through the pointer messages the system delivers: the folder
+    /// arrow opens and closes a folder without touching the selection, a double-click opens it, a
+    /// click selects on its own side, Ctrl toggles a row, Shift takes the range from the last row
+    /// clicked, a click beside the rows clears.</summary>
+    private async Task FilterSmokeGestures()
+    {
+        var host = FindChild<FolderRowHost>(LeftFolders) ?? throw new InvalidOperationException("The folder list has no row host.");
+        FolderSearch.Text = ""; UpdateLayout();
+        var root = LeftFolders.Rows[0];
+        Require(LeftFolders.Rows.Count == 1 && !root.IsExpanded && ReferenceEquals(LeftFolders.SelectedItem, root), "The gestures start from the one collapsed root folder, selected on the left.");
+
+        // The folder arrow.
+        await ClickRow(LeftFolders, root, onArrow: true);
+        Require(root.IsExpanded && LeftFolders.Rows.Count == 401, $"A click on a folder's arrow must open it ({LeftFolders.Rows.Count} rows).");
+        Require(ReferenceEquals(LeftFolders.SelectedItem, root) && ReferenceEquals(RightFolders.SelectedItem, root), "A click on the arrow must leave the selection alone.");
+        await ClickRow(RightFolders, LeftFolders.Rows[1], onArrow: true);
+        Require(LeftFolders.Rows[1].IsExpanded, "A click on the arrow of the right list must open the folder too.");
+        await ClickRow(RightFolders, LeftFolders.Rows[1], onArrow: true);
+        Require(!LeftFolders.Rows[1].IsExpanded, "A second click on the arrow of the right list must close the folder.");
+        await ClickRow(LeftFolders, root, onArrow: true);
+        Require(!root.IsExpanded && LeftFolders.Rows.Count == 1, "A second click on the arrow must close the folder.");
+
+        // A double-click on a folder opens and closes it.
+        await ClickRow(LeftFolders, root, clicks: 2);
+        Require(root.IsExpanded && LeftFolders.Rows.Count == 401, $"A double-click on a folder must open it ({LeftFolders.Rows.Count} rows).");
+        await ClickRow(LeftFolders, root, clicks: 2);
+        Require(!root.IsExpanded && LeftFolders.Rows.Count == 1, "A second double-click on a folder must close it.");
+
+        // Clicks select on their own side; Ctrl toggles a row; Shift takes the range from the last row clicked.
+        FolderSearch.Text = "j"; UpdateLayout();
+        var rows = LeftFolders.Rows;
+        await ClickRow(LeftFolders, rows[5]);
+        Require(ReferenceEquals(LeftFolders.SelectedItem, rows[5]) && ReferenceEquals(RightFolders.SelectedItem, RightFolders.Rows[0]), "A click must select the row on its own side only.");
+        await ClickRow(LeftFolders, rows[7], modifiers: ModifierKeys.Control);
+        Require(LeftFolders.SelectedItems.SequenceEqual(new[] { rows[5], rows[7] }), $"Ctrl+click must add the row ({LeftFolders.SelectedItems.Count} selected).");
+        await ClickRow(LeftFolders, rows[5], modifiers: ModifierKeys.Control);
+        Require(LeftFolders.SelectedItems.SequenceEqual(new[] { rows[7] }), "Ctrl+click on a selected row must unselect it.");
+        await ClickRow(LeftFolders, rows[10], modifiers: ModifierKeys.Shift);
+        Require(LeftFolders.SelectedItems.SequenceEqual(rows.Skip(5).Take(6)), $"Shift+click must select from the last row clicked to this one ({LeftFolders.SelectedItems.Count} selected).");
+        await ClickRow(LeftFolders, rows[12]);
+        Require(LeftFolders.SelectedItems.SequenceEqual(new[] { rows[12] }), "A plain click must replace the selection.");
+        Require(ReferenceEquals(RightFolders.SelectedItem, RightFolders.Rows[0]), "The right side must keep its own selection throughout.");
+
+        // A click beside the rows clears the selection of that side.
+        FolderSearch.Text = ""; UpdateLayout();
+        await ClickAt(host, new Point(120, host.RowHeight * 3));
+        Require(LeftFolders.SelectedItem is null && ReferenceEquals(RightFolders.SelectedItem, RightFolders.Rows[0]), "A click beside the rows must clear the selection of that side only.");
+        LeftFolders.SelectedItem = root;
+
+        // Opening is not the list's decision: the gesture asks the command the list was given, once, with
+        // the row's node — and by then the row is selected on its own side. A stand-in records what is asked.
+        FolderSearch.Text = "j"; UpdateLayout();
+        rows = LeftFolders.Rows;
+        var asked = new List<FolderNode>();
+        ICommand open = LeftFolders.ActivateCommand ?? throw new InvalidOperationException("The folder list has no command to open a row.");
+        LeftFolders.SetCurrentValue(FolderList.ActivateCommandProperty, new RelayCommand<FolderNode>(asked.Add));
+        try
+        {
+            RightFolders.SelectedItem = RightFolders.Rows[9];   // the other side keeps its own pick: opening may pair with it
+            await ClickRow(LeftFolders, rows[3], clicks: 2);
+            Require(asked.Count == 1 && ReferenceEquals(asked[0], rows[3]), $"A double-click on a file must ask to open that row, once ({asked.Count} asked).");
+            Require(LeftFolders.SelectedItems.SequenceEqual(new[] { rows[3] }) && ReferenceEquals(RightFolders.SelectedItem, RightFolders.Rows[9]),
+                "The double-clicked row must be selected on its own side, and only there.");
+            int listed = LeftFolders.Rows.Count;
+            Require(LeftFolders.Focus(), "The folder list must take the keyboard focus.");
+            await PressRealKey(Key.Right);
+            Require(LeftFolders.Rows.Count == listed && asked.Count == 1, "→ on a file row must do nothing.");
+            Require(ReferenceEquals(Keyboard.FocusedElement, LeftFolders), "An arrow key the list has no use for must not move the keyboard focus out of the list.");
+            asked.Clear();
+            await PressRealKey(Key.Enter);
+            Require(asked.Count == 1 && ReferenceEquals(asked[0], rows[3]), $"Enter must ask to open the selected file ({asked.Count} asked).");
+        }
+        finally { LeftFolders.SetCurrentValue(FolderList.ActivateCommandProperty, open); }
+
+        // The keys on a folder, through the commands the window binds: → opens it, ← closes it, Enter toggles it.
+        FolderSearch.Text = ""; UpdateLayout();
+        LeftFolders.SelectedItem = root;
+        await PressRealKey(Key.Right);
+        Require(root.IsExpanded && LeftFolders.Rows.Count == 401, "→ must open the selected folder.");
+        await PressRealKey(Key.Left);
+        Require(!root.IsExpanded && LeftFolders.Rows.Count == 1, "← must close the selected folder.");
+        await PressRealKey(Key.Enter);
+        Require(root.IsExpanded, "Enter must open the selected folder.");
+        await PressRealKey(Key.Enter);
+        Require(!root.IsExpanded, "A second Enter must close the selected folder.");
     }
 
     /// <summary>Median milliseconds of a keystroke, with the layout it causes: one that keeps the row

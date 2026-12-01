@@ -16,7 +16,7 @@ using static ModularDiff.Contracts.FileStatus;
 /// </summary>
 internal static class WpfLogicTests
 {
-    private static Type? _tree, _node, _lang;
+    private static Type? _tree, _node, _lang, _plan;
 
     public static async Task Run(ComparisonEngine engine, string temp, Func<string, Func<Task>, Task> test)
     {
@@ -46,9 +46,10 @@ internal static class WpfLogicTests
             _tree = gui.GetType("ModularDiff.Gui.FolderTree", throwOnError: true);
             _node = gui.GetType("ModularDiff.Gui.FolderNode", throwOnError: true);
             _lang = gui.GetType("ModularDiff.Gui.Controls.Lang", throwOnError: true);
+            _plan = gui.GetType("ModularDiff.Gui.FolderOpenPlan", throwOnError: true);
             return Task.CompletedTask;
         });
-        if (_tree is null || _node is null || _lang is null) return;
+        if (_tree is null || _node is null || _lang is null || _plan is null) return;
 
         await test("WPF Theme: the built-in fallbacks are the theme files, colour for colour", () =>
         {
@@ -297,6 +298,48 @@ internal static class WpfLogicTests
             Check(Rows(0, "nothing-here").Length == 1 && Rows(0, "nothing-here")[0] == "", "a name nothing matches lists nothing");
             Check(FolderNameFilter.Create("(", regexMode: true).Error is not null && tree.Visible(0, FolderNameFilter.Create("(", true)).Count == 0, "an invalid expression matches nothing and says why");
             Check(ReferenceEquals(tree.VisibleList(0, none), tree.VisibleList(0, none)), "the row list is reused between keystrokes");
+            return Task.CompletedTask;
+        });
+
+        await test("WPF FolderOpenPlan: what opening the selection comes to follows from the two picks alone", () =>
+        {
+            // The rule used to be spelled out inside the window's OpenSelectedFiles, where only a smoke run on
+            // Windows could reach it. It is a plain function now: the window does what it says, and the cases —
+            // the same pair, one side, two folders, a file that is missing where it was picked — are read here.
+            Tree tree = Tree.Build(Result(left, right,
+                Folder("alpha", Modified), Entry("alpha/diff.txt", Modified), Entry("alpha/same.txt", Equal),
+                Folder("beta", Equal), Entry("beta/one.txt", Equal),
+                Folder("gone", LeftOnly), Entry("gone/old.txt", LeftOnly),
+                Entry("top.txt", RightOnly)));
+            Type plan = _plan ?? throw new Exception("FolderOpenPlan is not in the built GUI assembly.");
+            MethodInfo open = plan.GetMethod("For") ?? throw new Exception("FolderOpenPlan has no For().");
+            MethodInfo cross = plan.GetMethod("IsCrossPair") ?? throw new Exception("FolderOpenPlan has no IsCrossPair().");
+            string Show(object? node) => node is null ? "-" : new Node(node).RelativePath;
+            string Decide(Node? l, Node? r)
+            {
+                object decided = open.Invoke(null, [l?.Target, r?.Target])!;
+                object? Get(string name) => decided.GetType().GetProperty(name)!.GetValue(decided);
+                return $"{Get("Open")}({Show(Get("Left"))}, {Show(Get("Right"))})";
+            }
+            bool Cross(Node? l, Node? r) => (bool)cross.Invoke(null, [l?.Target, r?.Target])!;
+            Node alpha = tree["alpha"], beta = tree["beta"], diff = tree[At("alpha", "diff.txt")], same = tree[At("alpha", "same.txt")], top = tree["top.txt"], old = tree[At("gone", "old.txt")];
+
+            Check(Decide(alpha, null) == $"ToggleFolder(alpha, -)" && Decide(alpha, alpha) == $"ToggleFolder(alpha, -)",
+                $"a folder picked alone — or on both sides, which is the one node — opens and closes: {Decide(alpha, null)}; {Decide(alpha, alpha)}");
+            Check(Decide(alpha, beta) == "Nothing(-, -)" && Decide(null, null) == "Nothing(-, -)", $"two folders, or nothing, open nothing: {Decide(alpha, beta)}");
+            Check(Decide(top, null) == $"OneFile(top.txt, -)" && Decide(null, top) == $"OneFile(top.txt, -)", $"one file picked opens by its own path, whichever side picked it: {Decide(top, null)}; {Decide(null, top)}");
+            // The same row on both sides is not a pair: there is one file, opened left against right.
+            Check(Decide(diff, diff) == $"OneFile({diff.RelativePath}, -)", $"the same file on both sides opens once, by path: {Decide(diff, diff)}");
+            Check(Decide(diff, same) == $"Pair({diff.RelativePath}, {same.RelativePath})", $"two different files are compared with each other: {Decide(diff, same)}");
+            // Each must exist where it was picked: a left-only file against a right-only one is the pair a user
+            // picks to see what replaced what, but a file missing on its own side opens by path instead.
+            Check(Decide(old, top) == $"Pair({old.RelativePath}, top.txt)", $"a left-only file and a right-only one are a pair: {Decide(old, top)}");
+            Check(Decide(top, same) == "OneFile(top.txt, -)" && Decide(diff, old) == $"OneFile({diff.RelativePath}, -)",
+                $"a file that is not where it was picked makes no pair: {Decide(top, same)}; {Decide(diff, old)}");
+            Check(Decide(alpha, diff) == $"OneFile({diff.RelativePath}, -)", $"a folder and a file open the file: {Decide(alpha, diff)}");
+            // The status line names the pair it will compare by the same rule, or it would promise what opening does not do.
+            Check(Cross(diff, same) && Cross(old, top) && !Cross(diff, diff) && !Cross(alpha, diff) && !Cross(top, same) && !Cross(null, same),
+                "IsCrossPair agrees with the plan on every case above.");
             return Task.CompletedTask;
         });
 
