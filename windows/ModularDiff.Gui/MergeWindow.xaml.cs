@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 using ModularDiff.Core;
 using ModularDiff.Contracts;
@@ -35,13 +36,19 @@ public partial class MergeWindow : Window
     public event Action<bool>? GitMergeCompleted;
 
     private readonly PluginCatalog _plugins;
+    private MergeViewModel ViewModel { get; }
 
     public MergeWindow(string? basePath = null, string? leftPath = null, string? rightPath = null, string? gitOutputPath = null)
     {
         _baseArg = basePath; _leftArg = leftPath; _rightArg = rightPath;
         _gitOutputPath = gitOutputPath;
         _plugins = App.Plugins;   // shared catalog, disposed by App
+        ViewModel = App.Services.GetRequiredService<MergeViewModel>();
+        if (basePath is not null) ViewModel.BasePath = basePath;
+        if (leftPath is not null) ViewModel.LeftPath = leftPath;
+        if (rightPath is not null) ViewModel.RightPath = rightPath;
         InitializeComponent();
+        DataContext = ViewModel;
         LocalizeUI();
         Lang.Changed += LocalizeUI;
         Closed += (_, _) => Lang.Changed -= LocalizeUI;

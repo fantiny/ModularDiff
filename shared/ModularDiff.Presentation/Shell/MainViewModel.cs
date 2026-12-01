@@ -1,4 +1,5 @@
 using ModularDiff.Presentation.Folders;
+using ModularDiff.Presentation.Sessions;
 using ModularDiff.Presentation.Tabs;
 using ModularDiff.Presentation.Text;
 
@@ -12,13 +13,14 @@ namespace ModularDiff.Presentation.Shell;
 /// </summary>
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
-    public MainViewModel(FolderViewModel folder, TabsViewModel tabs, TextViewModel text, StatusBarViewModel status, LanguageViewModel language, IDialogService dialogs, IUiDispatcher dispatcher, IWindowService windows)
+    public MainViewModel(FolderViewModel folder, TabsViewModel tabs, TextViewModel text, StatusBarViewModel status, LanguageViewModel language, SessionsViewModel sessions, IDialogService dialogs, IUiDispatcher dispatcher, IWindowService windows)
     {
         Folder = folder;
         Tabs = tabs;
         Text = text;
         Status = status;
         Language = language;
+        Sessions = sessions;
         Dialogs = dialogs;
         Dispatcher = dispatcher;
         Windows = windows;
@@ -39,6 +41,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The interface language.</summary>
     public LanguageViewModel Language { get; }
+
+    /// <summary>Named and recent comparison sessions.</summary>
+    public SessionsViewModel Sessions { get; }
 
     public IDialogService Dialogs { get; }
     public IUiDispatcher Dispatcher { get; }
@@ -84,6 +89,73 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [RelayCommand] private void NewWindow() => Windows.OpenMainWindow();
     [RelayCommand] private void OpenMergeTool() => Windows.OpenMergeTool();
+
+    // ── host-dispatched toolbar commands (bound in XAML; eliminates Click="..." code-behind) ──
+    public Func<Task>? OnCompare { get; set; }
+    public Action? OnCancel { get; set; }
+    public Func<Task>? OnSwap { get; set; }
+    public Action? OnExport { get; set; }
+    public Action? OnOpenSelected { get; set; }
+    public Func<Task>? OnPreviousFile { get; set; }
+    public Func<Task>? OnNextFile { get; set; }
+    public Action? OnPreviousDiff { get; set; }
+    public Action? OnNextDiff { get; set; }
+    public Func<Task>? OnSaveLeft { get; set; }
+    public Func<Task>? OnSaveRight { get; set; }
+    public Func<Task>? OnSaveAll { get; set; }
+    public Action? OnUndo { get; set; }
+    public Action? OnRedo { get; set; }
+    public Func<Task>? OnCopyLeftToRight { get; set; }
+    public Func<Task>? OnCopyRightToLeft { get; set; }
+    public Func<Task>? OnCopyAllLeft { get; set; }
+    public Func<Task>? OnCopyAllRight { get; set; }
+    public Action? OnFormatSide { get; set; }
+    public Func<Task>? OnRealign { get; set; }
+    public Action? OnToggleLayout { get; set; }
+    public Func<Task>? OnFindNext { get; set; }
+    public Func<Task>? OnReplaceOne { get; set; }
+    public Func<Task>? OnReplaceAll { get; set; }
+    public Action? OnSyncHistory { get; set; }
+    public Func<string, Task>? OnFolderSync { get; set; }
+    public Action? OnSaveSession { get; set; }
+    public Action? OnDeleteSession { get; set; }
+    public Action? OnRegisterExplorer { get; set; }
+    public Action? OnUnregisterExplorer { get; set; }
+    public Action? OnEnableClassicMenu { get; set; }
+    public Action? OnEnableModernMenu { get; set; }
+
+    [RelayCommand] private Task CompareAsync() => OnCompare?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private void Cancel() => OnCancel?.Invoke();
+    [RelayCommand] private Task SwapAsync() => OnSwap?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private void Export() => OnExport?.Invoke();
+    [RelayCommand] private void OpenSelected() => OnOpenSelected?.Invoke();
+    [RelayCommand] private Task PreviousFileAsync() => OnPreviousFile?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private Task NextFileAsync() => OnNextFile?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private void PreviousDiff() => OnPreviousDiff?.Invoke();
+    [RelayCommand] private void NextDiff() => OnNextDiff?.Invoke();
+    [RelayCommand] private Task SaveLeftAsync() => OnSaveLeft?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private Task SaveRightAsync() => OnSaveRight?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private Task SaveAllAsync() => OnSaveAll?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private void Undo() => OnUndo?.Invoke();
+    [RelayCommand] private void Redo() => OnRedo?.Invoke();
+    [RelayCommand] private Task CopyLeftToRightAsync() => OnCopyLeftToRight?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private Task CopyRightToLeftAsync() => OnCopyRightToLeft?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private Task CopyAllLeftAsync() => OnCopyAllLeft?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private Task CopyAllRightAsync() => OnCopyAllRight?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private void FormatSide() => OnFormatSide?.Invoke();
+    [RelayCommand] private Task RealignAsync() => OnRealign?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private void ToggleLayout() => OnToggleLayout?.Invoke();
+    [RelayCommand] private Task FindNextAsync() => OnFindNext?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private Task ReplaceOneAsync() => OnReplaceOne?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private Task ReplaceAllAsync() => OnReplaceAll?.Invoke() ?? Task.CompletedTask;
+    [RelayCommand] private void SyncHistory() => OnSyncHistory?.Invoke();
+    [RelayCommand] private Task FolderSyncAsync(string? mode) => mode is not null && OnFolderSync is not null ? OnFolderSync(mode) : Task.CompletedTask;
+    [RelayCommand] private void SaveSession() => OnSaveSession?.Invoke();
+    [RelayCommand] private void DeleteSession() => OnDeleteSession?.Invoke();
+    [RelayCommand] private void RegisterExplorer() => OnRegisterExplorer?.Invoke();
+    [RelayCommand] private void UnregisterExplorer() => OnUnregisterExplorer?.Invoke();
+    [RelayCommand] private void EnableClassicMenu() => OnEnableClassicMenu?.Invoke();
+    [RelayCommand] private void EnableModernMenu() => OnEnableModernMenu?.Invoke();
 
     /// <summary>Texts derived from state, in the language now in use. Runs when the pack changes;
     /// each part of the view model that owns such texts adds to it.</summary>

@@ -12,14 +12,14 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <TextBlock x:Name="BaseLabel" ui:Loc.Key="merge_base" Margin="0,4,8,4" VerticalAlignment="Center"/>
-            <TextBox x:Name="BasePath" Grid.Column="1" Margin="0,4" ui:Loc.TipKey="merge_base_tip"/>
-            <Button x:Name="BrowseBaseButton" Grid.Column="2" Margin="4" ui:Loc.Key="merge_browse" Click="BrowseBase"/>
+            <TextBox x:Name="BasePath" Grid.Column="1" Margin="0,4" Text="{Binding BasePath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ui:Loc.TipKey="merge_base_tip"/>
+            <Button x:Name="BrowseBaseButton" Grid.Column="2" Margin="4" ui:Loc.Key="merge_browse" Command="{Binding BrowseBaseCommand}"/>
             <TextBlock x:Name="LeftLabel" ui:Loc.Key="merge_left" Grid.Row="1" Margin="0,4,8,4" VerticalAlignment="Center"/>
-            <TextBox x:Name="LeftPath" Grid.Row="1" Grid.Column="1" Margin="0,4" ui:Loc.TipKey="merge_left_path_tip"/>
-            <Button x:Name="BrowseLeftButton" Grid.Row="1" Grid.Column="2" Margin="4" ui:Loc.Key="merge_browse" Click="BrowseLeft"/>
+            <TextBox x:Name="LeftPath" Grid.Row="1" Grid.Column="1" Margin="0,4" Text="{Binding LeftPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ui:Loc.TipKey="merge_left_path_tip"/>
+            <Button x:Name="BrowseLeftButton" Grid.Row="1" Grid.Column="2" Margin="4" ui:Loc.Key="merge_browse" Command="{Binding BrowseLeftCommand}"/>
             <TextBlock x:Name="RightLabel" ui:Loc.Key="merge_right" Grid.Row="2" Margin="0,4,8,4" VerticalAlignment="Center"/>
-            <TextBox x:Name="RightPath" Grid.Row="2" Grid.Column="1" Margin="0,4" ui:Loc.TipKey="merge_right_path_tip"/>
-            <Button x:Name="BrowseRightButton" Grid.Row="2" Grid.Column="2" Margin="4" ui:Loc.Key="merge_browse" Click="BrowseRight"/>
+            <TextBox x:Name="RightPath" Grid.Row="2" Grid.Column="1" Margin="0,4" Text="{Binding RightPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ui:Loc.TipKey="merge_right_path_tip"/>
+            <Button x:Name="BrowseRightButton" Grid.Row="2" Grid.Column="2" Margin="4" ui:Loc.Key="merge_browse" Command="{Binding BrowseRightCommand}"/>
         </Grid>
         <WrapPanel Grid.Row="1" Margin="0,2,0,6">
             <Button x:Name="MergeButton" ui:Loc.Key="merge_button_text" ui:Loc.TipKey="merge_run_tip" Background="#3569AE" Foreground="White" Padding="14,4" Click="MergeClick"/>

@@ -406,7 +406,7 @@ internal static class PresentationTests
         {
             var dialogs = new StubDialogService { FilePick = "/tmp/picked.txt", FolderPick = "/tmp/picked-dir" };
             var windows = new StubWindowService();
-            using var vm = new MainViewModel(new FolderViewModel(), new TabsViewModel(), new TextViewModel(), new StatusBarViewModel(), new LanguageViewModel(), dialogs, new ImmediateDispatcher(), windows);
+            using var vm = new MainViewModel(new FolderViewModel(), new TabsViewModel(), new TextViewModel(), new StatusBarViewModel(), new LanguageViewModel(), new SessionsViewModel(), dialogs, new ImmediateDispatcher(), windows);
 
             Check(vm.IsFolderView && !vm.IsTextView, "starts on folder view");
             var changed = new List<string?>();

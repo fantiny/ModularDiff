@@ -127,6 +127,7 @@ public partial class MainWindow : Window
                 ReplaceBox.Focus(); ReplaceBox.SelectAll();
             }
         };
+        BindViewModelCommands();
         _ready = true;
         LocalizeUI();   // plugin lists and state-derived labels exist only after initialization
         if (double.TryParse(Arg("--smoke-width"), out double width)) Width = Math.Max(MinWidth, width);
@@ -142,6 +143,42 @@ public partial class MainWindow : Window
         if (arguments.Contains("--wrap")) WrapToggle.IsChecked = true;
     }
     private string? Arg(string name) { int i = Array.IndexOf(_arguments, name); return i >= 0 && i + 1 < _arguments.Length ? _arguments[i + 1] : null; }
+
+    private void BindViewModelCommands()
+    {
+        ViewModel.OnCompare = CommitPathBarAsync;
+        ViewModel.OnCancel = () => CancelClick(this, new RoutedEventArgs());
+        ViewModel.OnSwap = async () => { SwapClick(this, new RoutedEventArgs()); await Task.CompletedTask; };
+        ViewModel.OnExport = () => ExportClick(this, new RoutedEventArgs());
+        ViewModel.OnOpenSelected = () => OpenSelectedClick(this, new RoutedEventArgs());
+        ViewModel.OnPreviousFile = () => NavigateFile(-1);
+        ViewModel.OnNextFile = () => NavigateFile(1);
+        ViewModel.OnPreviousDiff = () => PreviousDiff(this, new RoutedEventArgs());
+        ViewModel.OnNextDiff = () => NextDiff(this, new RoutedEventArgs());
+        ViewModel.OnSaveLeft = async () => { SaveLeft(this, new RoutedEventArgs()); await Task.CompletedTask; };
+        ViewModel.OnSaveRight = async () => { SaveRight(this, new RoutedEventArgs()); await Task.CompletedTask; };
+        ViewModel.OnSaveAll = async () => { SaveAll(this, new RoutedEventArgs()); await Task.CompletedTask; };
+        ViewModel.OnUndo = () => UndoClick(this, new RoutedEventArgs());
+        ViewModel.OnRedo = () => RedoClick(this, new RoutedEventArgs());
+        ViewModel.OnCopyLeftToRight = () => CopyBlock(true);
+        ViewModel.OnCopyRightToLeft = () => CopyBlock(false);
+        ViewModel.OnCopyAllLeft = () => CopyAllBlocks(false);
+        ViewModel.OnCopyAllRight = () => CopyAllBlocks(true);
+        ViewModel.OnFormatSide = () => FormatSideClick(this, new RoutedEventArgs());
+        ViewModel.OnRealign = async () => { RealignClick(this, new RoutedEventArgs()); await Task.CompletedTask; };
+        ViewModel.OnToggleLayout = () => ToggleLayoutClick(this, new RoutedEventArgs());
+        ViewModel.OnFindNext = FindNext;
+        ViewModel.OnReplaceOne = ReplaceNext;
+        ViewModel.OnReplaceAll = async () => { ReplaceAllClick(this, new RoutedEventArgs()); await Task.CompletedTask; };
+        ViewModel.OnSyncHistory = () => SyncHistoryClick(this, new RoutedEventArgs());
+        ViewModel.OnFolderSync = async mode => { FolderSyncClick(new Button { Tag = mode }, new RoutedEventArgs()); await Task.CompletedTask; };
+        ViewModel.OnSaveSession = () => SaveSessionClick(this, new RoutedEventArgs());
+        ViewModel.OnDeleteSession = () => DeleteSessionClick(this, new RoutedEventArgs());
+        ViewModel.OnRegisterExplorer = () => InstallExplorerClick(this, new RoutedEventArgs());
+        ViewModel.OnUnregisterExplorer = () => UninstallExplorerClick(this, new RoutedEventArgs());
+        ViewModel.OnEnableClassicMenu = () => ClassicMenuClick(this, new RoutedEventArgs());
+        ViewModel.OnEnableModernMenu = () => ModernMenuClick(this, new RoutedEventArgs());
+    }
 
     /// <summary>One regex per line; invalid patterns fail the comparison with a clear message.</summary>
     private IReadOnlyList<string>? ParseUnimportantPatterns()

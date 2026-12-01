@@ -74,6 +74,14 @@ internal static class ArchitectureGuardTests
             Check(offenders.Count == 0, "Bind IsEnabled to MainViewModel properties instead:\n  " + string.Join("\n  ", offenders));
             return Task.CompletedTask;
         });
+
+        await test("Architecture: MainWindow.xaml buttons bind to ViewModel Commands instead of Click handlers", () =>
+        {
+            string xaml = File.ReadAllText(Path.Combine(DesktopGuardTests.RepoRoot(), "windows", "ModularDiff.Gui", "MainWindow.xaml"));
+            var matches = Regex.Matches(xaml, @"<Button[^>]*\bClick=""[^""]+""");
+            Check(matches.Count == 0, "Found <Button Click=...> in MainWindow.xaml:\n  " + string.Join("\n  ", matches.Select(m => m.Value)));
+            return Task.CompletedTask;
+        });
     }
 
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
