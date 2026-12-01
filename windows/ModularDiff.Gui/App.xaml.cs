@@ -69,6 +69,8 @@ public partial class App : Application
         services.AddTransient<TextViewModel>();
         services.AddTransient<StatusBarViewModel>();
         services.AddTransient<LanguageViewModel>();
+        services.AddTransient(_ => new SessionsViewModel());
+        services.AddTransient<MergeViewModel>();
         services.AddTransient<MainViewModel>();
         return services.BuildServiceProvider();
     }

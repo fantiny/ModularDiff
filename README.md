@@ -103,11 +103,11 @@ ModularDiff.CrossPlatform.sln     共享项目 + Avalonia + 测试（任意平�
 
 三个宿主（CLI、WPF、Avalonia）只引用 Core / Contracts，不引用任何内置插件程序集；GUI 下拉框中的算法、模块、格式列表全部来自插件目录。跨平台构建不需要 Windows Desktop SDK。插件目录在应用启动时加载一次（`App.Plugins`），所有窗口共享。
 
-**架构分层**（关注点分离）：
+**架构分层**（关注点分离与 MVVM）：
 
-- **Core 层**：`ComparisonSession` 是编辑状态的唯一真源——拥有缓冲、比较结果、展示、选项、算法、版本计数；`PluginCatalog` 管理插件加载与依赖隔离；`ThreeWayMerger` 提供 diff3 合合。比较函数（`CompareAsync`）是纯函数：路径输入 → 结果输出 → UI 更新，不感知 Session / Tab。
-- **应用层**：`TextSession`（WPF）管理多标签生命周期——创建/销毁/切换/状态保存恢复；事件处理器编排比较与 Session（"比较"按钮 → 找 Session → 激活 → 调 CompareAsync → 结果存入 Session）。
-- **UI 层**：WPF / Avalonia 各自实现视图绑定与交互，不含业务逻辑。
+- **Model 层（`ModularDiff.Contracts` + `ModularDiff.Core`）**：`ComparisonSession` 是编辑状态的唯一真源——拥有缓冲、比较结果、展示、选项、算法、版本计数；`PluginCatalog` 管理插件加载与依赖隔离；`ThreeWayMerger` 提供 diff3 合并。不依赖任何表示层或 UI 框架。
+- **Presentation 层（`shared/ModularDiff.Presentation`，基于 `CommunityToolkit.Mvvm`）**：与 UI 框架完全解耦的 ViewModel 与抽象服务层——`MainViewModel`、`FolderViewModel`、`TabsViewModel`、`TextSessionViewModel`、`TextViewModel`、`StatusBarViewModel`、`LanguageViewModel`、`SessionsViewModel`、`MergeViewModel` 以及 `Lang` 语言引擎；通过 `IDialogService`、`IUiDispatcher`、`IWindowService` 与宿主解耦，可在无窗口环境下直接单元测试。
+- **View 层（`windows/ModularDiff.Gui` / `cross-platform/ModularDiff.Desktop`）**：WPF 端在 `App.xaml.cs` 通过 `Microsoft.Extensions.DependencyInjection` 组装依赖注入组合根，主窗口通过 `DataContext` 绑定 ViewModel 属性与 `RelayCommand`；由 `ArchitectureGuardTests` 守卫三层依赖边界与 code-behind 约束。
 
 ```mermaid
 flowchart LR

@@ -4,6 +4,8 @@ using ModularDiff.Contracts;
 using ModularDiff.Core;
 using ModularDiff.Presentation.Abstractions;
 using ModularDiff.Presentation.Folders;
+using ModularDiff.Presentation.Merge;
+using ModularDiff.Presentation.Sessions;
 using ModularDiff.Presentation.Shell;
 using ModularDiff.Presentation.Tabs;
 using ModularDiff.Presentation.Text;
@@ -446,6 +448,21 @@ internal static class PresentationTests
             Check(vm.Text.CodeFontSize == 10, "ZoomOut clamps at 10");
             vm.Text.Surface = TextSurfaceMode.Hex;
             Check(vm.Text.IsHexVisible && !vm.Text.IsPictureVisible && !vm.Text.IsEmptyVisible, "Surface drives visibility flags");
+
+            // MergeViewModel delegates file picking to IDialogService without WPF.
+            var mergeVm = new MergeViewModel(dialogs);
+            mergeVm.BrowseBaseCommand.Execute(null);
+            mergeVm.BrowseLeftCommand.Execute(null);
+            mergeVm.BrowseRightCommand.Execute(null);
+            Check(mergeVm.BasePath == "/tmp/picked.txt" && mergeVm.LeftPath == "/tmp/picked.txt" && mergeVm.RightPath == "/tmp/picked.txt", "MergeViewModel browse commands use IDialogService");
+
+            // SessionsViewModel manages named and recent sessions against SessionStore.
+            var storePath = Path.Combine(temp, "presentation-sessions.json");
+            var sessionsVm = new SessionsViewModel(storePath);
+            sessionsVm.SaveNamed(new SavedSession("demo", "L", "R", "myers", false, false, false, true, DateTime.UtcNow));
+            Check(sessionsVm.Named.Count == 1 && sessionsVm.Named[0].Name == "demo", "SessionsViewModel saves and reloads named sessions");
+            sessionsVm.DeleteNamed("demo");
+            Check(sessionsVm.Named.Count == 0, "SessionsViewModel deletes named sessions");
             return Task.CompletedTask;
         });
 
