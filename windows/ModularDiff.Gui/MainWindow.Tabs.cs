@@ -443,9 +443,9 @@ public partial class MainWindow
             Status.Text = Lang.Get("status_blank_tab");
             Status.Hunk = "";
         }
-        OpenButton.IsEnabled = false;
-        PreviousFileButton.IsEnabled = NextFileButton.IsEnabled = _folderResult is not null;
-        ExportButton.IsEnabled = _fileResult is not null;
+        ViewModel.CanOpenSelected = false;
+        ViewModel.CanNavigateFiles = _folderResult is not null;
+        ViewModel.CanExport = _fileResult is not null;
     }
 
     private int InputMode()

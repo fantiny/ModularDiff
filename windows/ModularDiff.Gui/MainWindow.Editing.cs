@@ -89,7 +89,7 @@ public partial class MainWindow
         }
         _syncText = true; LeftCode.SetRows(rows, false); RightCode.SetRows(rows, false); _syncText = false;
         TextEmptyState.Visibility = Visibility.Collapsed; Status.Hunk = Lang.Get("activity_recomparing"); Status.Activity = Lang.Get("activity_buffer_updated");
-        Overview.SetPresentation(null); ExportButton.IsEnabled = false;
+        Overview.SetPresentation(null); ViewModel.CanExport = false;
     }
     private async Task RecompareBuffers(bool debounce)
     {
@@ -117,7 +117,7 @@ public partial class MainWindow
                 _currentHunk = _presentation.Rows[row].HunkId;
                 if (_currentHunk >= 0) Status.Hunk = Lang.Get("hunks_index", _currentHunk + 1, _presentation.Hunks.Count);
             }
-            ExportButton.IsEnabled = true; Status.Activity = Lang.Get("activity_ready"); UpdateEditState();
+            ViewModel.CanExport = true; Status.Activity = Lang.Get("activity_ready"); UpdateEditState();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -132,13 +132,13 @@ public partial class MainWindow
         bool validDiff = _bufferDiff is not null && _leftBuffer?.Version == _bufferDiff.LeftVersion && _rightBuffer?.Version == _bufferDiff.RightVersion;
         // Path-bar Save Left/Right sit next to the address boxes; disable on the folder tab
         // so directory roots are not paired with file-buffer save actions.
-        SaveLeftButton.IsEnabled = text && _leftBuffer is not null && !_saving && !_syncActive;
-        SaveRightButton.IsEnabled = text && _rightBuffer is not null && !_saving && !_syncActive;
-        SaveAllButton.IsEnabled = text && (_leftBuffer is not null || _rightBuffer is not null) && !_saving && !_syncActive;
-        UndoButton.IsEnabled = text && _activePane?.Buffer?.CanUndo == true;
-        RedoButton.IsEnabled = text && _activePane?.Buffer?.CanRedo == true;
-        MergeRightButton.IsEnabled = MergeLeftButton.IsEnabled = text && validDiff && _currentHunk >= 0 && MergeBox.SelectedItem is IBlockMerge;
-        CopyAllRightButton.IsEnabled = CopyAllLeftButton.IsEnabled = text && validDiff && _presentation is { Hunks.Count: > 0 } && MergeBox.SelectedItem is IBlockMerge;
+        ViewModel.CanSaveLeft = text && _leftBuffer is not null && !_saving && !_syncActive;
+        ViewModel.CanSaveRight = text && _rightBuffer is not null && !_saving && !_syncActive;
+        ViewModel.CanSaveAll = text && (_leftBuffer is not null || _rightBuffer is not null) && !_saving && !_syncActive;
+        ViewModel.CanUndo = text && _activePane?.Buffer?.CanUndo == true;
+        ViewModel.CanRedo = text && _activePane?.Buffer?.CanRedo == true;
+        ViewModel.CanMergeHunk = text && validDiff && _currentHunk >= 0 && MergeBox.SelectedItem is IBlockMerge;
+        ViewModel.CanCopyAllHunks = text && validDiff && _presentation is { Hunks.Count: > 0 } && MergeBox.SelectedItem is IBlockMerge;
         if (!text)
         {
             bool dirtyTabs = _textSessions.Any(s => s.IsDirty || (ReferenceEquals(s, _activeSession) && HasDirtyBuffers));

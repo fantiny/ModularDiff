@@ -20,13 +20,13 @@ public partial class MainWindow
     {
         if (_busy || SyncRecoveryBox.SelectedItem is not ISyncRecovery recovery || SyncBackupBox.SelectedItem is not ISyncBackup || SyncJournalBox.SelectedItem is not ISyncJournal) return;
         if (!await CanLeaveEdits()) return;
-        _detailCancellation?.Cancel(); _syncActive = _busy = true; TextView.IsEnabled = false; UpdateEditState();
+        _detailCancellation?.Cancel(); _syncActive = _busy = true; ViewModel.IsTextViewEnabled = false; UpdateEditState();
         try
         {
             var window = new SyncHistoryWindow(SafetyContext, recovery) { Owner = this }; window.ShowDialog();
             if (window.RecoveryAttempted && _folderResult is not null) await RefreshAfterSync();
         }
         catch (Exception ex) { Status.Text = Lang.Get("status_recovery_failed", Lang.Text(ex.Message)); }
-        finally { _syncActive = _busy = false; TextView.IsEnabled = true; UpdateEditState(); }
+        finally { _syncActive = _busy = false; ViewModel.IsTextViewEnabled = true; UpdateEditState(); }
     }
 }

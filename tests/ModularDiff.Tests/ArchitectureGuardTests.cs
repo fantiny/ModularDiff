@@ -54,6 +54,26 @@ internal static class ArchitectureGuardTests
             Check(offenders.Count == 0, string.Join("\n  ", offenders));
             return Task.CompletedTask;
         });
+
+        await test("Architecture: MainWindow code-behind does not set control IsEnabled directly", () =>
+        {
+            string gui = Path.Combine(DesktopGuardTests.RepoRoot(), "windows", "ModularDiff.Gui");
+            var offenders = new List<string>();
+            foreach (string file in Directory.EnumerateFiles(gui, "MainWindow*.cs"))
+            {
+                string name = Path.GetFileName(file);
+                if (name.Contains("Smoke", StringComparison.Ordinal)) continue;
+                int lineNumber = 0;
+                foreach (string line in File.ReadLines(file))
+                {
+                    lineNumber++;
+                    if (line.Contains(".IsEnabled =", StringComparison.Ordinal))
+                        offenders.Add($"{name}:{lineNumber}: {line.Trim()}");
+                }
+            }
+            Check(offenders.Count == 0, "Bind IsEnabled to MainViewModel properties instead:\n  " + string.Join("\n  ", offenders));
+            return Task.CompletedTask;
+        });
     }
 
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }

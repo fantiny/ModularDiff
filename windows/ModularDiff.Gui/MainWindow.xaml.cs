@@ -105,7 +105,7 @@ public partial class MainWindow : Window
         if (_plugins.Diagnostics.Count > 0)
         {
             Status.Text = Lang.Get("status_plugins_failed", string.Join(" | ", _plugins.Diagnostics));
-            CompareButton.IsEnabled = false;
+            ViewModel.CanCompare = false;
         }
         LeftPath.TextChanged += (_, _) => UpdatePathBoxTips();
         RightPath.TextChanged += (_, _) => UpdatePathBoxTips();
@@ -132,8 +132,6 @@ public partial class MainWindow : Window
         if (arguments.Contains("--wrap")) WrapToggle.IsChecked = true;
     }
     private string? Arg(string name) { int i = Array.IndexOf(_arguments, name); return i >= 0 && i + 1 < _arguments.Length ? _arguments[i + 1] : null; }
-    private void NewWindowClick(object sender, RoutedEventArgs e) => _windows.OpenMainWindow();
-    private void MergeWindowClick(object sender, RoutedEventArgs e) => _windows.OpenMergeTool();
 
     /// <summary>One regex per line; invalid patterns fail the comparison with a clear message.</summary>
     private IReadOnlyList<string>? ParseUnimportantPatterns()
@@ -279,7 +277,7 @@ public partial class MainWindow : Window
         _detailCancellation?.Cancel();
         _comparisonCancellation?.Dispose(); _comparisonCancellation = new();
         var token = _comparisonCancellation.Token;
-        _busy = true; CompareButton.IsEnabled = false; CancelButton.IsEnabled = true; ExportButton.IsEnabled = false;
+        _busy = true; ViewModel.CanCompare = false; ViewModel.CanCancel = true; ViewModel.CanExport = false;
         _binarySession = null;   // the panes are about to show a new root comparison, not a tab's bytes
         _folderResult = _fileResult = null; _folderResultFinal = false; _rootRequest = null; _tree = null; _currentNode = null; _textFile = null; _presentation = null;
         _folderSnapshotVersion++;
@@ -317,7 +315,7 @@ public partial class MainWindow : Window
                 await RebuildPresentation(token); await AttachEditors(result.LeftPath, result.RightPath, token);
                 SetView(true); LeftCode.Focus();
             }
-            ExportButton.IsEnabled = true;
+            ViewModel.CanExport = true;
             UpdateSummary();
             RecordRecentComparison(request);
             RememberCommittedPaths(request.LeftPath, request.RightPath);
@@ -329,7 +327,7 @@ public partial class MainWindow : Window
         finally
         {
             StopFolderUiTimer();
-            _busy = false; CompareButton.IsEnabled = _plugins.Diagnostics.Count == 0; CancelButton.IsEnabled = false; Status.Activity = Lang.Get("activity_ready");
+            _busy = false; ViewModel.CanCompare = _plugins.Diagnostics.Count == 0; ViewModel.CanCancel = false; Status.Activity = Lang.Get("activity_ready");
         }
     }
 
@@ -355,7 +353,7 @@ public partial class MainWindow : Window
                     _folderResult = partial; _folderResultFinal = false;
                     // Not ExportButton: the result handed over here is the root wave alone. A report of it
                     // would look complete and hold the top folder only. It is enabled with the final result.
-                    OpenButton.IsEnabled = true;
+                    ViewModel.CanOpenSelected = true;
                     UpdateSummary();
                 }, DispatcherPriority.Background);
             }
@@ -533,11 +531,11 @@ public partial class MainWindow : Window
             Status.Hunk = "";
             Status.FileStats = "";
         }
-        OpenButton.IsEnabled = !text && _folderResult is not null;
-        PreviousFileButton.IsEnabled = NextFileButton.IsEnabled = text && _folderResult is not null;
+        ViewModel.CanOpenSelected = !text && _folderResult is not null;
+        ViewModel.CanNavigateFiles = text && _folderResult is not null;
         // Only a whole comparison is exported: while a scan runs — and after one was cancelled — the folder
         // result is the root wave alone.
-        ExportButton.IsEnabled = text ? _fileResult is not null : _folderResultFinal;
+        ViewModel.CanExport = text ? _fileResult is not null : _folderResultFinal;
         UpdateSummary();
         UpdateFileStats();
         UpdateEditState();
@@ -643,7 +641,7 @@ public partial class MainWindow : Window
         LeftCode.SetRows([]); RightCode.SetRows([]); Overview.SetPresentation(null);
         HexHost.Visibility = Visibility.Collapsed; PictureHost.Visibility = Visibility.Collapsed;
         Status.EmptyMessage = Lang.Get("text_loading"); TextEmptyState.Visibility = Visibility.Visible;
-        CancelButton.IsEnabled = true; Status.Activity = Lang.Get("activity_loading_file");
+        ViewModel.CanCancel = true; Status.Activity = Lang.Get("activity_loading_file");
         string? empty = null;
         bool loaded = false, superseded = false;
         try
@@ -680,7 +678,7 @@ public partial class MainWindow : Window
             SaveSessionState(session);
             ActivateTextSession(session);
             if (_textFile is { IsBinary: true }) BindBinaryView(session);
-            ExportButton.IsEnabled = true; UpdateSummary(); LeftCode.Focus();
+            ViewModel.CanExport = true; UpdateSummary(); LeftCode.Focus();
             loaded = true;
         }
         catch (OperationCanceledException)
@@ -695,7 +693,7 @@ public partial class MainWindow : Window
         {
             superseded = !ReferenceEquals(_detailCancellation, cancellation) && token.IsCancellationRequested;
             if (empty is not null) try { File.Delete(empty); } catch (IOException) { }
-            if (ReferenceEquals(_detailCancellation, cancellation)) { _detailCancellation = null; CancelButton.IsEnabled = false; Status.Activity = Lang.Get("activity_ready"); }
+            if (ReferenceEquals(_detailCancellation, cancellation)) { _detailCancellation = null; ViewModel.CanCancel = false; Status.Activity = Lang.Get("activity_ready"); }
             cancellation.Dispose();
         }
         // A failed load must not leave the tab that was on screen blank: put its content back; the
@@ -1141,7 +1139,7 @@ public partial class MainWindow : Window
         { e.Handled = true; ReplaceToggle.IsChecked = true; ReplaceBox.Focus(); ReplaceBox.SelectAll(); }
         else if (e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
         { e.Handled = true; WrapToggle.IsChecked = WrapToggle.IsChecked != true; }
-        else if (e.Key == Key.N && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { e.Handled = true; NewWindowClick(sender, e); }
+        else if (e.Key == Key.N && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { e.Handled = true; ViewModel.NewWindowCommand.Execute(null); }
         else if (e.Key == Key.Escape) { CancelAlignWith(); SettingsToggle.IsChecked = false; CancelClick(sender, e); }
         else if (e.SystemKey == Key.Left && _folderResult is not null) { SetView(false); e.Handled = true; }
         else if (e.SystemKey is Key.Up or Key.Down && ViewModel.IsTextView) { e.Handled = true; await NavigateFile(e.SystemKey == Key.Up ? -1 : 1); }

@@ -51,8 +51,8 @@ public partial class MainWindow
         if (!await CanLeaveEdits()) return;
         _detailCancellation?.Cancel();
         _syncCancellation?.Dispose(); _syncCancellation = new();
-        _syncActive = true; TextView.IsEnabled = false; UpdateEditState();
-        _busy = true; CompareButton.IsEnabled = false; CancelButton.IsEnabled = true; Status.Activity = Lang.Get("activity_sync_preview");
+        _syncActive = true; ViewModel.IsTextViewEnabled = false; UpdateEditState();
+        _busy = true; ViewModel.CanCompare = false; ViewModel.CanCancel = true; Status.Activity = Lang.Get("activity_sync_preview");
         try
         {
             var result = _folderResult;
@@ -61,7 +61,7 @@ public partial class MainWindow
             _syncCancellation.Token.ThrowIfCancellationRequested();
             string scope = Lang.Get(batch ? "sync_scope_batch" : "sync_scope_selected");
             var dialog = new SyncPreviewWindow(plan, preview, executor, scope, SafetyContext) { Owner = this };
-            CancelButton.IsEnabled = false; Status.Activity = Lang.Get("activity_previewing"); dialog.ShowDialog();
+            ViewModel.CanCancel = false; Status.Activity = Lang.Get("activity_previewing"); dialog.ShowDialog();
             if (dialog.Result is not null)
             {
                 await RefreshAfterSync();
@@ -70,7 +70,7 @@ public partial class MainWindow
         }
         catch (OperationCanceledException) { Status.Text = Lang.Get("status_sync_plan_cancelled"); }
         catch (Exception ex) { Status.Text = Lang.Get("status_sync_failed", Lang.Text(ex.Message)); }
-        finally { _syncActive = false; TextView.IsEnabled = true; UpdateEditState(); _busy = false; CompareButton.IsEnabled = _plugins.Diagnostics.Count == 0; CancelButton.IsEnabled = false; Status.Activity = Lang.Get("activity_ready"); }
+        finally { _syncActive = false; ViewModel.IsTextViewEnabled = true; UpdateEditState(); _busy = false; ViewModel.CanCompare = _plugins.Diagnostics.Count == 0; ViewModel.CanCancel = false; Status.Activity = Lang.Get("activity_ready"); }
     }
     private async Task RefreshAfterSync()
     {

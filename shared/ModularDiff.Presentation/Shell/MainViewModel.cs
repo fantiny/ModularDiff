@@ -37,6 +37,31 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public bool IsFolderView => !IsTextView;
 
+    // ── shell action availability (bound to toolbar buttons and view chrome) ──
+    [ObservableProperty] private bool _canCompare = true;
+    [ObservableProperty] private bool _canCancel;
+    [ObservableProperty] private bool _canExport;
+    [ObservableProperty] private bool _canOpenSelected;
+    [ObservableProperty] private bool _canNavigateFiles;
+    [ObservableProperty] private bool _isTextViewEnabled = true;
+
+    // ── edit toolbar availability ──
+    [ObservableProperty] private bool _canSaveLeft;
+    [ObservableProperty] private bool _canSaveRight;
+    [ObservableProperty] private bool _canSaveAll;
+    [ObservableProperty] private bool _canUndo;
+    [ObservableProperty] private bool _canRedo;
+    [ObservableProperty] private bool _canMergeHunk;
+    [ObservableProperty] private bool _canCopyAllHunks;
+
+    // ── explorer menu availability ──
+    [ObservableProperty] private bool _canUnregisterMenu;
+    [ObservableProperty] private bool _canEnableClassicMenu;
+    [ObservableProperty] private bool _canEnableModernMenu;
+
+    [RelayCommand] private void NewWindow() => Windows.OpenMainWindow();
+    [RelayCommand] private void OpenMergeTool() => Windows.OpenMergeTool();
+
     /// <summary>Texts derived from state, in the language now in use. Runs when the pack changes;
     /// each part of the view model that owns such texts adds to it.</summary>
     private void Relocalize() { }

@@ -11,12 +11,12 @@ public partial class MainWindow
             var status = ExplorerIntegration.RegistrationStatus();
             ExplorerMenuStatus.Text = status.Current ? Lang.Get("explorer_reg_current") : status.Any ? Lang.Get("explorer_reg_other") : Lang.Get("explorer_reg_none");
             RegisterMenuButton.Content = status.Any ? Lang.Get("explorer_reregister") : Lang.Get("register_menu");
-            UnregisterMenuButton.IsEnabled = status.Any;
+            ViewModel.CanUnregisterMenu = status.Any;
             bool supported = ExplorerIntegration.SupportsClassicMenu;
             bool classic = supported && ExplorerIntegration.IsClassicMenuConfigured();
             ClassicMenuStatus.Text = !supported ? Lang.Get("explorer_win11_only") : classic ? Lang.Get("explorer_classic_on") : Lang.Get("explorer_classic_off");
-            ClassicMenuButton.IsEnabled = supported && !classic;
-            ModernMenuButton.IsEnabled = supported && classic;
+            ViewModel.CanEnableClassicMenu = supported && !classic;
+            ViewModel.CanEnableModernMenu = supported && classic;
             // Feedback is stored as a key, so it follows a language change instead of keeping the old wording.
             if (_explorerFeedbackKey is { } feedback) ExplorerSettingsFeedback.Text = Lang.Get(feedback);
         }
