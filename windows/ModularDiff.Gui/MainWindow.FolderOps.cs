@@ -27,7 +27,7 @@ public partial class MainWindow
         if (selected.Length > 1)
         {
             var multi = new ContextMenu();
-            var copyAll = new MenuItem { Header = ModularDiff.Gui.Controls.Lang.Get("folder_copy_n", selected.Length, ModularDiff.Gui.Controls.Lang.Get(fromLeft ? "side_right" : "side_left")) };
+            var copyAll = new MenuItem { Header = Lang.Get("folder_copy_n", selected.Length, Lang.Get(fromLeft ? "side_right" : "side_left")) };
             copyAll.Click += (_, _) => _ = CopyFolderFiles(selected, fromLeft);
             multi.Items.Add(copyAll);
             multi.PlacementTarget = grid;
@@ -52,12 +52,12 @@ public partial class MainWindow
                 && !string.Equals(node.RelativePath, other.RelativePath, StringComparison.OrdinalIgnoreCase)
                 && (fromLeft ? node.LeftExists && other.RightExists : other.LeftExists && node.RightExists);
             string crossTitle = fromLeft ? $"{node.Name} ↔ {other!.Name}" : $"{other!.Name} ↔ {node.Name}";
-            Item(cross ? ModularDiff.Gui.Controls.Lang.Get("menu_open_compare_cross", crossTitle) : ModularDiff.Gui.Controls.Lang.Get("menu_open_compare"), true, () => Folder.RequestOpen());
+            Item(cross ? Lang.Get("menu_open_compare_cross", crossTitle) : Lang.Get("menu_open_compare"), true, () => Folder.RequestOpen());
             if (cross)
-                Item(ModularDiff.Gui.Controls.Lang.Get("menu_open_paired_only"), true, () => _ = OpenNode(node));
-            Item(fromLeft ? ModularDiff.Gui.Controls.Lang.Get("menu_copy_to_right") : ModularDiff.Gui.Controls.Lang.Get("menu_copy_to_left"), File.Exists(clicked), () => _ = CopyFolderFile(node, fromLeft));
+                Item(Lang.Get("menu_open_paired_only"), true, () => _ = OpenNode(node));
+            Item(fromLeft ? Lang.Get("menu_copy_to_right") : Lang.Get("menu_copy_to_left"), File.Exists(clicked), () => _ = CopyFolderFile(node, fromLeft));
         }
-        Item(fromLeft ? ModularDiff.Gui.Controls.Lang.Get("menu_reveal_left") : ModularDiff.Gui.Controls.Lang.Get("menu_reveal_right"), File.Exists(clicked) || Directory.Exists(clicked),
+        Item(fromLeft ? Lang.Get("menu_reveal_left") : Lang.Get("menu_reveal_right"), File.Exists(clicked) || Directory.Exists(clicked),
             () => Process.Start("explorer.exe", "/select,\"" + clicked + "\""));
         menu.PlacementTarget = (UIElement)sender;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
@@ -87,7 +87,7 @@ public partial class MainWindow
         await CompareAsync();
         var restored = Folder.Rows.FirstOrDefault(n => n.RelativePath == reopen);
         if (restored is not null) LeftFolders.SelectedItem = RightFolders.SelectedItem = restored;
-        StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_batch_copy_done", copied, failed > 0 ? ModularDiff.Gui.Controls.Lang.Get("status_batch_copy_fail_suffix", failed) : "");
+        StatusLabel.Text = Lang.Get("status_batch_copy_done", copied, failed > 0 ? Lang.Get("status_batch_copy_fail_suffix", failed) : "");
     }
 
     private async Task CopyFolderFile(FolderNode node, bool fromLeft)
@@ -98,10 +98,10 @@ public partial class MainWindow
         if (!fromLeft) (source, target) = (target, source);
         try
         {
-            if (!File.Exists(source)) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_source_missing", source); return; }
+            if (!File.Exists(source)) { StatusLabel.Text = Lang.Get("status_source_missing", source); return; }
             if (File.Exists(target))
             {
-                var choice = MessageBox.Show(this, ModularDiff.Gui.Controls.Lang.Get("dlg_copy_overwrite", target), ModularDiff.Gui.Controls.Lang.Get("dlg_copy_overwrite_title"), MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                var choice = MessageBox.Show(this, Lang.Get("dlg_copy_overwrite", target), Lang.Get("dlg_copy_overwrite_title"), MessageBoxButton.YesNo, MessageBoxImage.Warning);
                 if (choice != MessageBoxResult.Yes) return;
             }
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -110,8 +110,8 @@ public partial class MainWindow
             await CompareAsync();   // refresh the folder comparison after the copy
             var restored = Folder.Rows.FirstOrDefault(n => n.RelativePath == reopen);
             if (restored is not null) LeftFolders.SelectedItem = RightFolders.SelectedItem = restored;
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_copied_to", target);
+            StatusLabel.Text = Lang.Get("status_copied_to", target);
         }
-        catch (Exception ex) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_copy_failed", ModularDiff.Gui.Controls.Lang.Text(ex.Message)); }
+        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_copy_failed", Lang.Text(ex.Message)); }
     }
 }

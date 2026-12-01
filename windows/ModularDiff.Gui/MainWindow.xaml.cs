@@ -73,22 +73,22 @@ public partial class MainWindow : Window
         int cascade = Interlocked.Increment(ref _windowCount) - 1;   // 新窗口级联偏移，避免完全叠加难发现
         Left = 70 + (cascade % 12) * 36; Top = 46 + (cascade % 12) * 30;
         _plugins = App.Plugins;
-        Controls.Lang.Changed += LocalizeUI;   // shared catalog; every later switch re-applies the whole window
-        Closed += (_, _) => { Controls.Lang.Changed -= LocalizeUI; _comparisonCancellation?.Cancel(); _detailCancellation?.Cancel(); };
+        Lang.Changed += LocalizeUI;   // shared catalog; every later switch re-applies the whole window
+        Closed += (_, _) => { Lang.Changed -= LocalizeUI; _comparisonCancellation?.Cancel(); _detailCancellation?.Cancel(); };
         ReportDeclarativeFileIssues();
         _engine = new(_plugins);
         _session = new(_plugins);
-        LangBox.ItemsSource = ModularDiff.Gui.Controls.Lang.Available;
-        LangBox.SelectedItem = ModularDiff.Gui.Controls.Lang.CurrentName;
+        LangBox.ItemsSource = Lang.Available;
+        LangBox.SelectedItem = Lang.CurrentName;
         AlgorithmBox.ItemsSource = _plugins.GetAll<IDiffAlgorithm>();
         AlgorithmBox.SelectedItem = _plugins.GetAll<IDiffAlgorithm>().FirstOrDefault(p => p.Id == "myers");
-        ModuleBox.ItemsSource = new[] { new ModuleChoice(null, ModularDiff.Gui.Controls.Lang.Get("module_auto")) }.Concat(_plugins.GetAll<IComparisonModule>().Select(p => new ModuleChoice(p.Id, p.DisplayName))).ToArray();
+        ModuleBox.ItemsSource = new[] { new ModuleChoice(null, Lang.Get("module_auto")) }.Concat(_plugins.GetAll<IComparisonModule>().Select(p => new ModuleChoice(p.Id, p.DisplayName))).ToArray();
         ModuleBox.SelectedIndex = 0;
         PresentationBox.ItemsSource = _plugins.GetAll<ITextPresentation>();
         PresentationBox.SelectedItem = _plugins.GetAll<ITextPresentation>().FirstOrDefault(p => p.Id == "side-by-side") ?? _plugins.GetAll<ITextPresentation>().FirstOrDefault();
         FormatBox.ItemsSource = _plugins.GetAll<IResultFormatter>(); FormatBox.SelectedIndex = 0;
         LeftPath.Text = Arg("--left") ?? ""; RightPath.Text = Arg("--right") ?? "";
-        PluginSummary.Text = ModularDiff.Gui.Controls.Lang.Get("plugins_loaded", _plugins.GetAll<IPlugin>().Count);
+        PluginSummary.Text = Lang.Get("plugins_loaded", _plugins.GetAll<IPlugin>().Count);
         LeftCode.ViewChanged += CodeScrolled; RightCode.ViewChanged += CodeScrolled;
         LeftCode.RowSelected += index => CodeSelected(index, LeftCode);
         RightCode.RowSelected += index => CodeSelected(index, RightCode);
@@ -98,7 +98,7 @@ public partial class MainWindow : Window
         LeftCode.ShowEndings = RightCode.ShowEndings = false;
         if (_plugins.Diagnostics.Count > 0)
         {
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_plugins_failed", string.Join(" | ", _plugins.Diagnostics));
+            StatusLabel.Text = Lang.Get("status_plugins_failed", string.Join(" | ", _plugins.Diagnostics));
             CompareButton.IsEnabled = false;
         }
         LeftPath.TextChanged += (_, _) => UpdatePathBoxTips();
@@ -121,7 +121,7 @@ public partial class MainWindow : Window
         else if (arguments.Contains("--auto-compare")) Loaded += async (_, _) =>
         {
             try { await CompareAndTrackSession(); }
-            catch (Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "md-crash.log"), ex.ToString()); StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_auto_compare_failed", ModularDiff.Gui.Controls.Lang.Text(ex.Message)); }
+            catch (Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "md-crash.log"), ex.ToString()); StatusLabel.Text = Lang.Get("status_auto_compare_failed", Lang.Text(ex.Message)); }
         };
         if (arguments.Contains("--wrap")) WrapToggle.IsChecked = true;
     }
@@ -137,18 +137,18 @@ public partial class MainWindow : Window
         foreach (string pattern in patterns)
         {
             try { _ = new System.Text.RegularExpressions.Regex(pattern); }
-            catch (ArgumentException ex) { throw new InvalidOperationException(ModularDiff.Gui.Controls.Lang.Get("err_unimportant_rule", pattern, ModularDiff.Gui.Controls.Lang.Text(ex.Message))); }
+            catch (ArgumentException ex) { throw new InvalidOperationException(Lang.Get("err_unimportant_rule", pattern, Lang.Text(ex.Message))); }
         }
         return patterns.Length > 0 ? patterns : null;
     }
     private void BrowseFile(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = ModularDiff.Gui.Controls.Lang.Get("browse_compare_file") };
+        var dialog = new OpenFileDialog { Title = Lang.Get("browse_compare_file") };
         if (dialog.ShowDialog(this) == true) Target(sender).Text = dialog.FileName;
     }
     private void BrowseFolder(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFolderDialog { Title = ModularDiff.Gui.Controls.Lang.Get("browse_compare_folder") };
+        var dialog = new OpenFolderDialog { Title = Lang.Get("browse_compare_folder") };
         if (dialog.ShowDialog(this) == true) Target(sender).Text = dialog.FolderName;
     }
     private TextBox Target(object sender) => (string)((Button)sender).Tag == "left" ? LeftPath : RightPath;
@@ -173,7 +173,7 @@ public partial class MainWindow : Window
         if (_busy) return;
         if (!PathBarCommit.TryResolve(LeftPath.Text, RightPath.Text, out string left, out string right, out string? error))
         {
-            string reason = error is null ? ModularDiff.Gui.Controls.Lang.Get("status_path_restored") : ModularDiff.Gui.Controls.Lang.Text(error);
+            string reason = error is null ? Lang.Get("status_path_restored") : Lang.Text(error);
             TextBox atFault = PathBoxAtFault(LeftPath.Text, RightPath.Text);
             if (_committedLeft.Length > 0 || _committedRight.Length > 0) { LeftPath.Text = _committedLeft; RightPath.Text = _committedRight; }
             ShowPathError(atFault, reason);
@@ -244,7 +244,7 @@ public partial class MainWindow : Window
         foreach (var box in new[] { LeftPath, RightPath })
         {
             if (box.ToolTip is ToolTip { IsOpen: true }) continue;   // an error hint is showing
-            string hint = ModularDiff.Gui.Controls.Lang.Get("path_tip");
+            string hint = Lang.Get("path_tip");
             box.ToolTip = string.IsNullOrWhiteSpace(box.Text) ? hint : box.Text.Trim() + "\n" + hint;
         }
     }
@@ -279,17 +279,17 @@ public partial class MainWindow : Window
         _folderSnapshotVersion++;
         while (_folderAdds.TryDequeue(out _)) { }
         while (_folderUpdates.TryDequeue(out _)) { }
-        _folderProgressStatus = ""; _folderProgressActivity = ModularDiff.Gui.Controls.Lang.Get("activity_comparing"); _folderUiDirty = false;
+        _folderProgressStatus = ""; _folderProgressActivity = Lang.Get("activity_comparing"); _folderUiDirty = false;
         Folder.Show(null);   // no tree, no rows, no selection until the first one arrives
         LeftCode.SetRows([]); RightCode.SetRows([]); Overview.SetPresentation(null);
         HexHost.Visibility = Visibility.Collapsed; PictureHost.Visibility = Visibility.Collapsed;
         FolderView.Visibility = Visibility.Visible; TextView.Visibility = Visibility.Collapsed;
-        ActivityLabel.Text = ModularDiff.Gui.Controls.Lang.Get("activity_comparing");
+        ActivityLabel.Text = Lang.Get("activity_comparing");
         StartFolderUiTimer();
         try
         {
-            if (string.IsNullOrWhiteSpace(LeftPath.Text) || string.IsNullOrWhiteSpace(RightPath.Text)) throw new InvalidOperationException(ModularDiff.Gui.Controls.Lang.Get("status_fill_paths"));
-            if (AlgorithmBox.SelectedItem is not IDiffAlgorithm algorithm) throw new InvalidOperationException(ModularDiff.Gui.Controls.Lang.Get("status_no_algorithm"));
+            if (string.IsNullOrWhiteSpace(LeftPath.Text) || string.IsNullOrWhiteSpace(RightPath.Text)) throw new InvalidOperationException(Lang.Get("status_fill_paths"));
+            if (AlgorithmBox.SelectedItem is not IDiffAlgorithm algorithm) throw new InvalidOperationException(Lang.Get("status_no_algorithm"));
             var request = new ComparisonRequest(Path.GetFullPath(LeftPath.Text), Path.GetFullPath(RightPath.Text), algorithm.Id,
                 new(IgnoreCaseBox.IsChecked == true, IgnoreWhitespaceBox.IsChecked == true, IgnoreEolBox.IsChecked == true, RecursiveBox.IsChecked == true,
                     UnimportantPatterns: ParseUnimportantPatterns()));
@@ -318,12 +318,12 @@ public partial class MainWindow : Window
             LeftPath.Text = request.LeftPath;
             RightPath.Text = request.RightPath;
         }
-        catch (OperationCanceledException) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_cancelled"); }
-        catch (Exception ex) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_compare_failed_msg", ModularDiff.Gui.Controls.Lang.Text(ex.Message)); }
+        catch (OperationCanceledException) { StatusLabel.Text = Lang.Get("status_cancelled"); }
+        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_compare_failed_msg", Lang.Text(ex.Message)); }
         finally
         {
             StopFolderUiTimer();
-            _busy = false; CompareButton.IsEnabled = _plugins.Diagnostics.Count == 0; CancelButton.IsEnabled = false; ActivityLabel.Text = ModularDiff.Gui.Controls.Lang.Get("activity_ready");
+            _busy = false; CompareButton.IsEnabled = _plugins.Diagnostics.Count == 0; CancelButton.IsEnabled = false; ActivityLabel.Text = Lang.Get("activity_ready");
         }
     }
 
@@ -369,15 +369,15 @@ public partial class MainWindow : Window
         if (progress.Path.StartsWith("scan:", StringComparison.Ordinal))
         {
             _folderProgressStatus = progress.Path == "scan:root"
-                ? ModularDiff.Gui.Controls.Lang.Get("folder_scan_root")
-                : ModularDiff.Gui.Controls.Lang.Get("folder_scan_progress", progress.Completed.ToString("N0"));
-            _folderProgressActivity = ModularDiff.Gui.Controls.Lang.Get("activity_scanning");
+                ? Lang.Get("folder_scan_root")
+                : Lang.Get("folder_scan_progress", progress.Completed.ToString("N0"));
+            _folderProgressActivity = Lang.Get("activity_scanning");
             _folderUiDirty = true;
         }
         else if (progress.Total > 0)
         {
-            _folderProgressStatus = ModularDiff.Gui.Controls.Lang.Get("folder_compare_progress", progress.Completed, progress.Total, progress.Path);
-            _folderProgressActivity = ModularDiff.Gui.Controls.Lang.Get("activity_comparing");
+            _folderProgressStatus = Lang.Get("folder_compare_progress", progress.Completed, progress.Total, progress.Path);
+            _folderProgressActivity = Lang.Get("activity_comparing");
             _folderUiDirty = true;
         }
     }
@@ -458,8 +458,8 @@ public partial class MainWindow : Window
             return;
         }
         static string Describe(IEditBuffer buffer) =>
-            ModularDiff.Gui.Controls.Lang.Get("file_stats_lines", DocumentLines.Parse(buffer.Text).Count.ToString("N0"), buffer.Snapshot().Encoding.Name, buffer.NewLine == "\r\n" ? "CRLF" : buffer.NewLine == "\r" ? "CR" : "LF");
-        FileStatsLabel.Text = ModularDiff.Gui.Controls.Lang.Get("file_stats", Describe(_leftBuffer), Describe(_rightBuffer));
+            Lang.Get("file_stats_lines", DocumentLines.Parse(buffer.Text).Count.ToString("N0"), buffer.Snapshot().Encoding.Name, buffer.NewLine == "\r\n" ? "CRLF" : buffer.NewLine == "\r" ? "CR" : "LF");
+        FileStatsLabel.Text = Lang.Get("file_stats", Describe(_leftBuffer), Describe(_rightBuffer));
     }
 
     private void UpdateSummary()
@@ -481,8 +481,8 @@ public partial class MainWindow : Window
             (files, equal, different, errors, pending) = tree.Summarize();
         }
         else return;
-        StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_summary", files, equal, different, errors)
-            + (pending > 0 ? ModularDiff.Gui.Controls.Lang.Get("status_pending_suffix", pending) : "");
+        StatusLabel.Text = Lang.Get("status_summary", files, equal, different, errors)
+            + (pending > 0 ? Lang.Get("status_pending_suffix", pending) : "");
     }
     private void CancelClick(object sender, RoutedEventArgs e) { _syncCancellation?.Cancel(); _comparisonCancellation?.Cancel(); _detailCancellation?.Cancel(); }
     private async void SwapClick(object sender, RoutedEventArgs e)
@@ -546,7 +546,7 @@ public partial class MainWindow : Window
         LeftFolders.SetRows(Folder.Rows); RightFolders.SetRows(Folder.Rows);
         UpdateFolderSummary();
         if (Folder.FilterError is not null)
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Text(Folder.FilterError);
+            StatusLabel.Text = Lang.Text(Folder.FilterError);
     }
     /// <summary>A changed filter starts a new result at the top; the rows changing for other
     /// reasons (a scan, a folder opened) must not pull the user back up.</summary>
@@ -567,7 +567,7 @@ public partial class MainWindow : Window
     {
         FolderNode? left = Folder.Left.Primary, right = Folder.Right.Primary;
         if (FolderOpenPlan.IsCrossPair(left, right))
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_will_compare", left!.Name, right!.Name);
+            StatusLabel.Text = Lang.Get("status_will_compare", left!.Name, right!.Name);
         else if (left is FolderNode node || right is FolderNode)
             StatusLabel.Text = (left ?? right)!.Description;
     }
@@ -637,15 +637,15 @@ public partial class MainWindow : Window
         _currentNode = sourceNode; _textFile = null; _fileResult = null; _presentation = null;
         LeftCode.SetRows([]); RightCode.SetRows([]); Overview.SetPresentation(null);
         HexHost.Visibility = Visibility.Collapsed; PictureHost.Visibility = Visibility.Collapsed;
-        TextEmptyMessage.Text = ModularDiff.Gui.Controls.Lang.Get("text_loading"); TextEmptyState.Visibility = Visibility.Visible;
-        CancelButton.IsEnabled = true; ActivityLabel.Text = ModularDiff.Gui.Controls.Lang.Get("activity_loading_file");
+        TextEmptyMessage.Text = Lang.Get("text_loading"); TextEmptyState.Visibility = Visibility.Visible;
+        CancelButton.IsEnabled = true; ActivityLabel.Text = Lang.Get("activity_loading_file");
         string? empty = null;
         bool loaded = false, superseded = false;
         try
         {
             bool leftMissing = !File.Exists(left);
             bool rightMissing = !File.Exists(right);
-            if (leftMissing && rightMissing) throw new InvalidOperationException(ModularDiff.Gui.Controls.Lang.Get("status_both_missing"));
+            if (leftMissing && rightMissing) throw new InvalidOperationException(Lang.Get("status_both_missing"));
             ComparisonResult result;
             if (knownError is { Status: FileStatus.Error })
                 result = new(left, right, "files", request.AlgorithmId, [knownError], []);
@@ -680,17 +680,17 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
-            if (ReferenceEquals(_detailCancellation, cancellation)) TextEmptyMessage.Text = ModularDiff.Gui.Controls.Lang.Get("load_cancelled");
+            if (ReferenceEquals(_detailCancellation, cancellation)) TextEmptyMessage.Text = Lang.Get("load_cancelled");
         }
         catch (Exception ex)
         {
-            if (!token.IsCancellationRequested) { TextEmptyMessage.Text = ModularDiff.Gui.Controls.Lang.Get("status_load_file_failed", ModularDiff.Gui.Controls.Lang.Text(ex.Message)); StatusLabel.Text = TextEmptyMessage.Text; }
+            if (!token.IsCancellationRequested) { TextEmptyMessage.Text = Lang.Get("status_load_file_failed", Lang.Text(ex.Message)); StatusLabel.Text = TextEmptyMessage.Text; }
         }
         finally
         {
             superseded = !ReferenceEquals(_detailCancellation, cancellation) && token.IsCancellationRequested;
             if (empty is not null) try { File.Delete(empty); } catch (IOException) { }
-            if (ReferenceEquals(_detailCancellation, cancellation)) { _detailCancellation = null; CancelButton.IsEnabled = false; ActivityLabel.Text = ModularDiff.Gui.Controls.Lang.Get("activity_ready"); }
+            if (ReferenceEquals(_detailCancellation, cancellation)) { _detailCancellation = null; CancelButton.IsEnabled = false; ActivityLabel.Text = Lang.Get("activity_ready"); }
             cancellation.Dispose();
         }
         // A failed load must not leave the tab that was on screen blank: put its content back; the
@@ -715,29 +715,29 @@ public partial class MainWindow : Window
     private void UpdateTextHeaders(FileComparison? file)
     {
         if (file is null) { LeftFileInfo.Text = ""; RightFileInfo.Text = ""; return; }
-        LeftFileInfo.Text = file.Status == FileStatus.RightOnly ? ModularDiff.Gui.Controls.Lang.Get("status_file_right_only") : ModularDiff.Gui.Controls.Lang.Get("status_lines_left", file.Lines.Count(l => l.LeftLine is not null));
-        RightFileInfo.Text = file.Status == FileStatus.LeftOnly ? ModularDiff.Gui.Controls.Lang.Get("status_file_right_only") : ModularDiff.Gui.Controls.Lang.Get("status_lines_right", file.Lines.Count(l => l.RightLine is not null));
+        LeftFileInfo.Text = file.Status == FileStatus.RightOnly ? Lang.Get("status_file_right_only") : Lang.Get("status_lines_left", file.Lines.Count(l => l.LeftLine is not null));
+        RightFileInfo.Text = file.Status == FileStatus.LeftOnly ? Lang.Get("status_file_right_only") : Lang.Get("status_lines_right", file.Lines.Count(l => l.RightLine is not null));
     }
     /// <summary>Empty-state text and the hint line under the panes, both derived from the current
     /// file; plugin notes are routed through Lang.Text so they follow the UI language.</summary>
     private void RefreshFileMessages()
     {
         if (_textFile is not { } file) { DetailLabel.Text = ""; TextEmptyMessage.Text = ""; return; }
-        TextEmptyMessage.Text = file.Status == FileStatus.Error ? (file.Note is { } error ? ModularDiff.Gui.Controls.Lang.Text(error) : ModularDiff.Gui.Controls.Lang.Get("file_read_error"))
-            : file.IsBinary ? ModularDiff.Gui.Controls.Lang.Get("binary_no_text", file.Note is { } note ? ModularDiff.Gui.Controls.Lang.Text(note) : "")
-            : ModularDiff.Gui.Controls.Lang.Get("empty_file");
-        DetailLabel.Text = (file.IsApproximate ? ModularDiff.Gui.Controls.Lang.Get("approx_align_prefix") : "")
-            + (file.Note is { } detail ? ModularDiff.Gui.Controls.Lang.Text(detail) : ModularDiff.Gui.Controls.Lang.Get("detail_nav_hint"));
+        TextEmptyMessage.Text = file.Status == FileStatus.Error ? (file.Note is { } error ? Lang.Text(error) : Lang.Get("file_read_error"))
+            : file.IsBinary ? Lang.Get("binary_no_text", file.Note is { } note ? Lang.Text(note) : "")
+            : Lang.Get("empty_file");
+        DetailLabel.Text = (file.IsApproximate ? Lang.Get("approx_align_prefix") : "")
+            + (file.Note is { } detail ? Lang.Text(detail) : Lang.Get("detail_nav_hint"));
     }
     /// <summary>The difference counter left of the status message, for text, hex and picture views alike.</summary>
     private void RefreshHunkLabel()
     {
         if (_presentation is { } presentation)
             HunkLabel.Text = _currentHunk >= 0 && _currentHunk < presentation.Hunks.Count
-                ? ModularDiff.Gui.Controls.Lang.Get("hunks_index", _currentHunk + 1, presentation.Hunks.Count)
-                : ModularDiff.Gui.Controls.Lang.Get("hunks_count", presentation.Hunks.Count);
-        else if (PictureHost.Visibility == Visibility.Visible && _textFile?.Note is { } pictureNote) HunkLabel.Text = ModularDiff.Gui.Controls.Lang.Text(pictureNote);
-        else if (HexHost.Visibility == Visibility.Visible && _textFile?.BinaryDiffs is { } diffs) HunkLabel.Text = ModularDiff.Gui.Controls.Lang.Get("byte_diffs", diffs.Count);
+                ? Lang.Get("hunks_index", _currentHunk + 1, presentation.Hunks.Count)
+                : Lang.Get("hunks_count", presentation.Hunks.Count);
+        else if (PictureHost.Visibility == Visibility.Visible && _textFile?.Note is { } pictureNote) HunkLabel.Text = Lang.Text(pictureNote);
+        else if (HexHost.Visibility == Visibility.Visible && _textFile?.BinaryDiffs is { } diffs) HunkLabel.Text = Lang.Get("byte_diffs", diffs.Count);
         else HunkLabel.Text = "";
     }
     private static readonly HashSet<string> PictureExtensions = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".bmp", ".gif" };
@@ -781,7 +781,7 @@ public partial class MainWindow : Window
             return;
         }
         HexHost.Visibility = Visibility.Collapsed; PictureHost.Visibility = Visibility.Collapsed;
-        if (PresentationBox.SelectedItem is not ITextPresentation presenter) throw new InvalidOperationException(ModularDiff.Gui.Controls.Lang.Get("status_no_presentation"));
+        if (PresentationBox.SelectedItem is not ITextPresentation presenter) throw new InvalidOperationException(Lang.Get("status_no_presentation"));
         long version = _presentationVersion;   // session manages version increments internally
         int context = TextFilter.SelectedIndex switch { 1 => 0, 2 => 3, _ => -1 };
         var presentation = await Task.Run(() => presenter.Build(file.Lines, context, token), token);
@@ -817,7 +817,7 @@ public partial class MainWindow : Window
             HexHost.Visibility = Visibility.Visible;
             if (file.BinaryDiffs!.Count > 0)
                 Hex.SetVerticalOffset(Math.Max(0, file.BinaryDiffs[0].Offset / 16 * Hex.RowHeight - 120));
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_hex_mode");
+            StatusLabel.Text = Lang.Get("status_hex_mode");
             // Patch export and offset navigation via the hex view.
             Hex.MouseRightButtonUp -= HexContextMenu;
             Hex.MouseRightButtonUp += HexContextMenu;
@@ -826,23 +826,23 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             HexHost.Visibility = Visibility.Collapsed;
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_hex_load_failed", ModularDiff.Gui.Controls.Lang.Text(ex.Message));
+            StatusLabel.Text = Lang.Get("status_hex_load_failed", Lang.Text(ex.Message));
         }
     }
 
     private void HexContextMenu(object sender, MouseButtonEventArgs e)
     {
         var menu = new ContextMenu();
-        var export = new MenuItem { Header = ModularDiff.Gui.Controls.Lang.Get("hex_export_report") };
+        var export = new MenuItem { Header = Lang.Get("hex_export_report") };
         export.Click += (_, _) =>
         {
             var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "Text report|*.txt", FileName = "binary-patch.txt" };
             if (dialog.ShowDialog(this) == true)
-                try { System.IO.File.WriteAllText(dialog.FileName, Hex.ExportPatch()); StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_report_saved", dialog.FileName); }
-                catch (Exception ex) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_export_failed", ModularDiff.Gui.Controls.Lang.Text(ex.Message)); }
+                try { System.IO.File.WriteAllText(dialog.FileName, Hex.ExportPatch()); StatusLabel.Text = Lang.Get("status_report_saved", dialog.FileName); }
+                catch (Exception ex) { StatusLabel.Text = Lang.Get("status_export_failed", Lang.Text(ex.Message)); }
         };
         menu.Items.Add(export);
-        var goTo = new MenuItem { Header = ModularDiff.Gui.Controls.Lang.Get("hex_goto_offset") };
+        var goTo = new MenuItem { Header = Lang.Get("hex_goto_offset") };
         goTo.Click += (_, _) => HexGoToOffset();
         menu.Items.Add(goTo);
         menu.PlacementTarget = Hex;
@@ -859,7 +859,7 @@ public partial class MainWindow : Window
             Hex.GoToOffset(hexOffset);
         else if (long.TryParse(input, out long decOffset))
             Hex.GoToOffset(decOffset);
-        else StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_bad_offset");
+        else StatusLabel.Text = Lang.Get("status_bad_offset");
     }
 
     /// <summary>Pictures render side by side; when dimensions match, differing pixels are
@@ -881,12 +881,12 @@ public partial class MainWindow : Window
             }
             HexHost.Visibility = Visibility.Collapsed;
             PictureHost.Visibility = Visibility.Visible;
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_picture_mode");
+            StatusLabel.Text = Lang.Get("status_picture_mode");
         }
         catch (Exception ex)
         {
             PictureHost.Visibility = Visibility.Collapsed;
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_picture_failed", ModularDiff.Gui.Controls.Lang.Text(ex.Message));
+            StatusLabel.Text = Lang.Get("status_picture_failed", Lang.Text(ex.Message));
         }
     }
 
@@ -927,7 +927,7 @@ public partial class MainWindow : Window
     private async void TextFilterChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready || _textFile is null) return;
-        try { await RebuildPresentation(); } catch (Exception ex) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Text(ex.Message); }
+        try { await RebuildPresentation(); } catch (Exception ex) { StatusLabel.Text = Lang.Text(ex.Message); }
     }
     private void CodeScrolled(DiffPane source)
     {
@@ -952,7 +952,7 @@ public partial class MainWindow : Window
         if (_presentation is not null && index >= 0 && index < _presentation.Rows.Count)
         {
             _currentHunk = _presentation.Rows[index].HunkId;
-            HunkLabel.Text = _currentHunk >= 0 ? ModularDiff.Gui.Controls.Lang.Get("hunks_index", _currentHunk + 1, _presentation.Hunks.Count) : ModularDiff.Gui.Controls.Lang.Get("hunks_count", _presentation.Hunks.Count);
+            HunkLabel.Text = _currentHunk >= 0 ? Lang.Get("hunks_index", _currentHunk + 1, _presentation.Hunks.Count) : Lang.Get("hunks_count", _presentation.Hunks.Count);
         }
         else _currentHunk = -1;
         UpdateEditState();
@@ -997,8 +997,8 @@ public partial class MainWindow : Window
     {
         // The dropdown selects a language explicitly. Select applies it and remembers the choice
         // for the next launch; LocalizeUI is invoked by Lang.Changed.
-        if (LangBox.SelectedItem is string name && !string.Equals(name, Controls.Lang.CurrentName, StringComparison.Ordinal))
-            Controls.Lang.Select(name);
+        if (LangBox.SelectedItem is string name && !string.Equals(name, Lang.CurrentName, StringComparison.Ordinal))
+            Lang.Select(name);
     }
 
     /// <summary>Surfaces grammar/theme/language file load errors to the user instead of silently
@@ -1010,14 +1010,14 @@ public partial class MainWindow : Window
         foreach (var grammar in _plugins.GetAll<ISyntaxGrammar>())
             issues.AddRange(grammar.LoadDiagnostics);
         // Language packs
-        issues.AddRange(Controls.Lang.LoadDiagnostics);
+        issues.AddRange(Lang.LoadDiagnostics);
         // Theme files
         issues.AddRange(Controls.Theme.LoadDiagnostics);
         if (issues.Count > 0)
         {
             string joined = string.Join("\n  ", issues);
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_declarative_failed", issues.Count);
-            MessageBox.Show(this, ModularDiff.Gui.Controls.Lang.Get("dlg_declarative_body", joined), ModularDiff.Gui.Controls.Lang.Get("dlg_declarative_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            StatusLabel.Text = Lang.Get("status_declarative_failed", issues.Count);
+            MessageBox.Show(this, Lang.Get("dlg_declarative_body", joined), Lang.Get("dlg_declarative_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -1028,8 +1028,8 @@ public partial class MainWindow : Window
         Background = ModularDiff.Gui.Controls.Theme.WindowBackground;
         LeftCode.InvalidateVisual(); RightCode.InvalidateVisual();
         StatusLabel.Text = ModularDiff.Gui.Controls.Theme.CurrentName == "Dark"
-            ? ModularDiff.Gui.Controls.Lang.Get("status_dark_on")
-            : ModularDiff.Gui.Controls.Lang.Get("status_dark_off");
+            ? Lang.Get("status_dark_on")
+            : Lang.Get("status_dark_off");
     }
 
     private void ShowEolClick(object sender, RoutedEventArgs e)
@@ -1054,9 +1054,9 @@ public partial class MainWindow : Window
         {
             int index = (selected + step + count) % count; var row = _presentation.Rows[index];
             if (row.Left?.Text.Contains(FindBox.Text, StringComparison.OrdinalIgnoreCase) == true || row.Right?.Text.Contains(FindBox.Text, StringComparison.OrdinalIgnoreCase) == true)
-            { LeftCode.SelectRow(index); RightCode.SelectRow(index); CodeSelected(index); StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_found_query", FindBox.Text); return; }
+            { LeftCode.SelectRow(index); RightCode.SelectRow(index); CodeSelected(index); StatusLabel.Text = Lang.Get("status_found_query", FindBox.Text); return; }
         }
-        StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_not_found_query", FindBox.Text);
+        StatusLabel.Text = Lang.Get("status_not_found_query", FindBox.Text);
     }
 
     private void ReplaceToggleChanged(object sender, RoutedEventArgs e)
@@ -1074,25 +1074,25 @@ public partial class MainWindow : Window
     private async Task ReplaceNext()
     {
         var pane = _activePane ?? LeftCode;
-        if (pane.Buffer is null) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_readonly_file"); return; }
-        if (FindBox.Text.Length == 0) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_enter_find"); return; }
+        if (pane.Buffer is null) { StatusLabel.Text = Lang.Get("status_readonly_file"); return; }
+        if (FindBox.Text.Length == 0) { StatusLabel.Text = Lang.Get("status_enter_find"); return; }
         string text = pane.Buffer.Text;
         int from = Math.Min(Math.Max(pane.CaretOffset, 0), text.Length);
         int index = text.IndexOf(FindBox.Text, from, StringComparison.OrdinalIgnoreCase);
         if (index < 0) index = text.IndexOf(FindBox.Text, StringComparison.OrdinalIgnoreCase);
-        if (index < 0) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_not_found_query", FindBox.Text); return; }
+        if (index < 0) { StatusLabel.Text = Lang.Get("status_not_found_query", FindBox.Text); return; }
         pane.Focus();
         pane.SetCaret(index, false, false);
         pane.SetCaret(index + FindBox.Text.Length, true, false);
         pane.ReplaceSelection(ReplaceBox.Text, "Replace");
         await _editTask;
-        StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_replaced_one", FindBox.Text, ReplaceBox.Text);
+        StatusLabel.Text = Lang.Get("status_replaced_one", FindBox.Text, ReplaceBox.Text);
     }
     private async void ReplaceAllClick(object sender, RoutedEventArgs e)
     {
         var pane = _activePane ?? LeftCode;
-        if (pane.Buffer is null) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_readonly_file"); return; }
-        if (FindBox.Text.Length == 0) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_enter_find"); return; }
+        if (pane.Buffer is null) { StatusLabel.Text = Lang.Get("status_readonly_file"); return; }
+        if (FindBox.Text.Length == 0) { StatusLabel.Text = Lang.Get("status_enter_find"); return; }
         string text = pane.Buffer.Text;
         var builder = new StringBuilder(text.Length);
         int at = 0, count = 0;
@@ -1104,9 +1104,9 @@ public partial class MainWindow : Window
             at = found + FindBox.Text.Length;
             count++;
         }
-        if (count == 0) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_not_found_query", FindBox.Text); return; }
-        pane.Buffer.Apply(new Contracts.TextEdit(0, text.Length, builder.ToString(), ModularDiff.Gui.Controls.Lang.Get("edit_desc_replace_all", count)));
-        AfterProgrammaticEdit(pane, ModularDiff.Gui.Controls.Lang.Get("status_replaced_n", count, FindBox.Text, ReplaceBox.Text));
+        if (count == 0) { StatusLabel.Text = Lang.Get("status_not_found_query", FindBox.Text); return; }
+        pane.Buffer.Apply(new Contracts.TextEdit(0, text.Length, builder.ToString(), Lang.Get("edit_desc_replace_all", count)));
+        AfterProgrammaticEdit(pane, Lang.Get("status_replaced_n", count, FindBox.Text, ReplaceBox.Text));
         await _editTask;
     }
     private async void WindowKeyDown(object sender, KeyEventArgs e)
@@ -1117,8 +1117,8 @@ public partial class MainWindow : Window
             if (e.Key == Key.S && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
             {
                 e.Handled = true;
-                if (Hex.IsDirty && !Hex.Save()) StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_hex_save_failed");
-                else if (Hex.IsDirty) StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_hex_saved");
+                if (Hex.IsDirty && !Hex.Save()) StatusLabel.Text = Lang.Get("status_hex_save_failed");
+                else if (Hex.IsDirty) StatusLabel.Text = Lang.Get("status_hex_saved");
                 return;
             }
             if (e.Key == Key.G && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
@@ -1160,7 +1160,7 @@ public partial class MainWindow : Window
     {
         var result = TextView.Visibility == Visibility.Visible ? _fileResult : _folderResult;
         if (result is null || FormatBox.SelectedItem is not IResultFormatter formatter) return;
-        var dialog = new SaveFileDialog { Filter = $"{ModularDiff.Gui.Controls.Lang.Text(formatter.DisplayName)}|*{formatter.FileExtension}", DefaultExt = formatter.FileExtension, FileName = "comparison" + formatter.FileExtension };
+        var dialog = new SaveFileDialog { Filter = $"{Lang.Text(formatter.DisplayName)}|*{formatter.FileExtension}", DefaultExt = formatter.FileExtension, FileName = "comparison" + formatter.FileExtension };
         if (dialog.ShowDialog(this) != true) return;
         try
         {
@@ -1168,11 +1168,11 @@ public partial class MainWindow : Window
             var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             foreach (string input in new[] { result.LeftPath, result.RightPath, _rootRequest?.LeftPath, _rootRequest?.RightPath }.OfType<string>())
                 if (output.Equals(input, comparison) || (Directory.Exists(input) && output.StartsWith(Path.TrimEndingDirectorySeparator(input) + Path.DirectorySeparatorChar, comparison)))
-                    throw new InvalidOperationException(ModularDiff.Gui.Controls.Lang.Get("err_export_outside"));
+                    throw new InvalidOperationException(Lang.Get("err_export_outside"));
             await using var writer = new StreamWriter(output, false, new UTF8Encoding(false));
-            await formatter.WriteAsync(result, writer); StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_export_saved", output);
+            await formatter.WriteAsync(result, writer); StatusLabel.Text = Lang.Get("status_export_saved", output);
         }
-        catch (Exception ex) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_export_failed", ModularDiff.Gui.Controls.Lang.Text(ex.Message)); }
+        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_export_failed", Lang.Text(ex.Message)); }
     }
     private static T? FindChild<T>(DependencyObject parent) where T : DependencyObject
     {
@@ -1220,12 +1220,12 @@ public partial class MainWindow : Window
                 var folder = FolderRows.FirstOrDefault(n => n.IsDirectory);
                 if (folder is not null)
                 {
-                    if (!folder.IsExpanded) Folder.Toggle(folder); // trees start collapsed
-                    int expanded = FolderRows.Count; Folder.Toggle(folder);
+                    if (!folder.IsExpanded) Folder.ToggleCommand.Execute(folder); // trees start collapsed
+                    int expanded = FolderRows.Count; Folder.ToggleCommand.Execute(folder);
                     if (FolderRows.Count >= expanded) throw new InvalidOperationException("Collapse did not hide descendants.");
-                    Folder.Toggle(folder);
+                    Folder.ToggleCommand.Execute(folder);
                 }
-                Folder.ExpandAll(); // need nested files visible for open/tab checks
+                Folder.ExpandAllCommand.Execute(null); // need nested files visible for open/tab checks
                 FolderFilter.SelectedIndex = 1;
                 if (FolderRows.Any(n => !n.IsDirectory && n.Status == FileStatus.Equal)) throw new InvalidOperationException("Difference filter failed.");
                 FolderFilter.SelectedIndex = 0;

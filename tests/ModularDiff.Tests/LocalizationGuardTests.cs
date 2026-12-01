@@ -18,18 +18,23 @@ internal static class LocalizationGuardTests
     private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase) { "obj", "bin" };
 
     /// <summary>Chinese sources that are legitimately not translated: console help and document
-    /// output are not UI text.</summary>
+    /// output are not UI text, and a language's name is written in that language.</summary>
     private static readonly HashSet<string> SharedAllowList = new(StringComparer.Ordinal)
     {
         "shared/ModularDiff.Cli/Program.cs",
+        "shared/ModularDiff.Presentation/Localization/Lang.cs",   // the default language's own name
         "shared/plugins/ModularDiff.Format.Html/HtmlFormatter.cs",
     };
 
-    /// <summary>The only Chinese literal allowed in WPF code: the default pack's display name.</summary>
+    /// <summary>The only Chinese literal allowed in UI code: the default pack's display name.</summary>
     private static readonly HashSet<(string File, string Text)> GuiAllowList = new()
     {
-        ("Controls/Lang.cs", "中文"),
+        ("shared/ModularDiff.Presentation/Localization/Lang.cs", "中文"),
     };
+
+    /// <summary>UI code: the WPF views and the presentation layer they bind to (paths from the
+    /// repository root). Neither carries text of one language — captions come from the packs.</summary>
+    private static readonly string[] UiRoots = ["windows/ModularDiff.Gui", "shared/ModularDiff.Presentation"];
 
     public static async Task Run(Func<string, Func<Task>, Task> test)
     {
@@ -74,8 +79,9 @@ internal static class LocalizationGuardTests
                     referenced.Add(key.Groups[1].Value);
             }
 
-            // ── 2. WPF code-behind: no hard-coded Chinese; keys referenced from code exist ──
-            foreach (var (name, text) in Sources(gui, "*.cs"))
+            // ── 2. UI code (the WPF views and the presentation layer they bind to): no hard-coded Chinese; keys referenced from code exist ──
+            foreach (string root in UiRoots)
+            foreach (var (name, text) in Sources(Path.Combine(repo, root), "*.cs", root))
             {
                 bool smoke = name.Contains("Smoke", StringComparison.Ordinal);
                 foreach (var (line, literal) in StringLiterals(text))

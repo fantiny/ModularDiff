@@ -61,14 +61,14 @@ public partial class MainWindow
     /// that used to be missed, stale derived labels, and plugin strings through Lang.Text.</summary>
     private async Task LocalizationSmokeAsync(string? screenshot)
     {
-        string original = Controls.Lang.CurrentName;
+        string original = Lang.CurrentName;
         try
         {
-            foreach (string language in Controls.Lang.Available)
+            foreach (string language in Lang.Available)
             {
-                Controls.Lang.Apply(language);
+                Lang.Apply(language);
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-                string code = Controls.Lang.CurrentCode;
+                string code = Lang.CurrentCode;
                 if (!string.Equals(LangBox.SelectedItem as string, language, StringComparison.Ordinal))
                     throw new InvalidOperationException($"The language dropdown did not follow the switch to '{language}'.");
                 if (code.StartsWith("en", StringComparison.OrdinalIgnoreCase))
@@ -85,8 +85,8 @@ public partial class MainWindow
                         throw new InvalidOperationException("The plugin counter did not follow the switch to English.");
                     // The blank tab this smoke runs on is blank on every side: no stale title, status or hint of the previous tab.
                     if (_activeSession is { IsBlank: true }
-                        && (StatusLabel.Text != Controls.Lang.Get("status_blank_tab") || LeftFileTitle.Text.Length > 0 || RightFileTitle.Text.Length > 0
-                            || TextEmptyMessage.Text != Controls.Lang.Get("blank_tab_hint")))
+                        && (StatusLabel.Text != Lang.Get("status_blank_tab") || LeftFileTitle.Text.Length > 0 || RightFileTitle.Text.Length > 0
+                            || TextEmptyMessage.Text != Lang.Get("blank_tab_hint")))
                         throw new InvalidOperationException($"A blank tab must be blank on every side; status='{StatusLabel.Text}', title='{LeftFileTitle.Text}', hint='{TextEmptyMessage.Text}'.");
                 }
                 else if (code.StartsWith("zh-TW", StringComparison.OrdinalIgnoreCase))
@@ -113,14 +113,14 @@ public partial class MainWindow
             }
             // Strings that originate in Core/plugins follow the UI language as well (exact, templated
             // and composed messages); the path-box hint is translated beneath the path itself.
-            Controls.Lang.Apply("English");
+            Lang.Apply("English");
             string pluginMessages = PluginMessageExpectations();
             if (pluginMessages.Length > 0) throw new InvalidOperationException("Plugin messages did not follow the language: " + pluginMessages);
             // An earlier "invalid path" check of this smoke left its error tooltip open on the left box
             // (it closes by itself after a few seconds); finish it now so the regular hint is back.
             if (LeftPath.ToolTip is ToolTip { IsOpen: true } stale) { stale.IsOpen = false; UpdatePathBoxTips(); }
             string pathHint = (LeftPath.ToolTip as string) ?? $"<{LeftPath.ToolTip?.GetType().Name ?? "null"}>";
-            if (!pathHint.EndsWith(Controls.Lang.Get("path_tip"), StringComparison.Ordinal))
+            if (!pathHint.EndsWith(Lang.Get("path_tip"), StringComparison.Ordinal))
                 throw new InvalidOperationException($"The path-box hint did not follow the language; got: '{pathHint}'.");
             // The path box behaves like an address bar: its context menu is localized …
             var menuCaptions = (LeftPath.ContextMenu?.Items.OfType<MenuItem>() ?? []).Select(item => item.Header as string ?? "").ToList();
@@ -134,7 +134,7 @@ public partial class MainWindow
             if (!click.Handled || LeftPath.SelectionStart != 0 || LeftPath.SelectionLength != LeftPath.Text.Length)
                 throw new InvalidOperationException($"A click into the path box must select the whole path (start {LeftPath.SelectionStart}, length {LeftPath.SelectionLength} of {LeftPath.Text.Length}).");
         }
-        finally { Controls.Lang.Apply(original); }
+        finally { Lang.Apply(original); }
     }
 
     /// <summary>English renderings of the source strings below, exactly as Core/plugins emit them.</summary>
@@ -143,7 +143,7 @@ public partial class MainWindow
         var problems = new List<string>();
         void Same(string source, string expected)
         {
-            string actual = Controls.Lang.Text(source);
+            string actual = Lang.Text(source);
             if (!string.Equals(actual, expected, StringComparison.Ordinal)) problems.Add($"'{source}' → '{actual}' (expected '{expected}')");
         }
         Same("修剪行尾空白", "Trim trailing whitespace");                                   // context-menu label from a plugin

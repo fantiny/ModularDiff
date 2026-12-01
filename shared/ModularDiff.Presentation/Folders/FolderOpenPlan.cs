@@ -1,4 +1,4 @@
-namespace ModularDiff.Gui;
+namespace ModularDiff.Presentation.Folders;
 
 /// <summary>What opening the folder view's selection comes to.</summary>
 public enum FolderOpen { Nothing, ToggleFolder, Pair, OneFile }

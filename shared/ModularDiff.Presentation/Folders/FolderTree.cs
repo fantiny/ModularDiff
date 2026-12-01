@@ -1,10 +1,7 @@
 using System.ComponentModel;
 using System.IO;
-using System.Windows;
-using ModularDiff.Contracts;
-using ModularDiff.Core;
 
-namespace ModularDiff.Gui;
+namespace ModularDiff.Presentation.Folders;
 
 public sealed class FolderNode : INotifyPropertyChanged
 {
@@ -79,12 +76,12 @@ public sealed class FolderNode : INotifyPropertyChanged
     };
     public string StatusText => Status switch
     {
-        FileStatus.Equal => Controls.Lang.Get("file_status_equal"),
-        FileStatus.Modified => Controls.Lang.Get("file_status_modified"),
-        FileStatus.LeftOnly => Controls.Lang.Get("file_status_left_only"),
-        FileStatus.RightOnly => Controls.Lang.Get("file_status_right_only"),
-        FileStatus.Pending => Controls.Lang.Get("file_status_pending"),
-        _ => Controls.Lang.Get("file_status_error"),
+        FileStatus.Equal => Lang.Get("file_status_equal"),
+        FileStatus.Modified => Lang.Get("file_status_modified"),
+        FileStatus.LeftOnly => Lang.Get("file_status_left_only"),
+        FileStatus.RightOnly => Lang.Get("file_status_right_only"),
+        FileStatus.Pending => Lang.Get("file_status_pending"),
+        _ => Lang.Get("file_status_error"),
     };
     public string Color => Status switch
     {
@@ -95,8 +92,7 @@ public sealed class FolderNode : INotifyPropertyChanged
         _ => "#435164",
     };
     public string KindIcon => IsDirectory ? "▰" : "▤";
-    public Thickness Indent => new(Depth * 17, 0, 0, 0);
-    public string Description => RelativePath + " · " + StatusText + (File?.Note is null ? "" : " · " + Controls.Lang.Text(File.Note));
+    public string Description => RelativePath + " · " + StatusText + (File?.Note is null ? "" : " · " + Lang.Text(File.Note));
 
     /// <summary>Names the properties the rows bind to.</summary>
     private void Changed(scoped ReadOnlySpan<string> names)
@@ -111,6 +107,13 @@ public sealed class FolderTree
     public List<FolderNode> Roots { get; } = [];
     public IReadOnlyList<FolderNode> All { get; private set; } = [];
     private Dictionary<string, FolderNode> _nodes = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The node at <paramref name="path"/>, or null when the tree has none.</summary>
+    public FolderNode? Find(string path) => _nodes.TryGetValue(path, out var node) ? node : null;
+
+    /// <summary>The node at <paramref name="path"/>; fails when the tree has none.</summary>
+    public FolderNode this[string path] =>
+        _nodes.TryGetValue(path, out var node) ? node : throw new KeyNotFoundException($"The tree has no node for '{path}'.");
     private StringComparer _comparer = StringComparer.OrdinalIgnoreCase;
     private string _leftRoot = "", _rightRoot = "";
 
@@ -318,10 +321,10 @@ public sealed class FolderTree
         try
         {
             var file = new FileInfo(path);
-            if (!file.Exists) return ("—", Controls.Lang.Get("file_unreadable"));
+            if (!file.Exists) return ("—", Lang.Get("file_unreadable"));
             long size = file.Length;
             return (size < 1024 ? $"{size} B" : size < 1024 * 1024 ? $"{size / 1024d:0.0} KB" : $"{size / 1024d / 1024d:0.0} MB", file.LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ("—", Controls.Lang.Get("file_unreadable")); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ("—", Lang.Get("file_unreadable")); }
     }
 }

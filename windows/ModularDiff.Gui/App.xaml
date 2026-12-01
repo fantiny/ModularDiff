@@ -1,6 +1,7 @@
-<Application x:Class="ModularDiff.Gui.App" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:ui="clr-namespace:ModularDiff.Gui.Controls">
+<Application x:Class="ModularDiff.Gui.App" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:ui="clr-namespace:ModularDiff.Gui.Controls" xmlns:c="clr-namespace:ModularDiff.Gui.Converters">
  <Application.Resources>
   <ui:LocTextConverter x:Key="LocText"/>
+  <c:DepthToIndentConverter x:Key="DepthToIndent"/>
   <DataTemplate x:Key="PluginNameTemplate"><TextBlock Text="{Binding DisplayName, Converter={StaticResource LocText}}"/></DataTemplate>
   <Style TargetType="Button">
    <Setter Property="Padding" Value="11,6"/><Setter Property="Margin" Value="2,0"/><Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#364457"/><Setter Property="BorderBrush" Value="#CCD3DE"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Cursor" Value="Hand"/>

@@ -47,30 +47,30 @@ public partial class MainWindow
         if (_busy || _folderResult is null || _rootRequest is null || SyncPlannerBox.SelectedItem is not ISyncPlanner planner
             || SyncPreviewBox.SelectedItem is not ISyncPreview preview || SyncExecutorBox.SelectedItem is not ISyncExecutor executor) return;
         var paths = SyncPaths(batch);
-        if (paths.Count == 0) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_no_sync_files"); return; }
+        if (paths.Count == 0) { StatusLabel.Text = Lang.Get("status_no_sync_files"); return; }
         if (!await CanLeaveEdits()) return;
         _detailCancellation?.Cancel();
         _syncCancellation?.Dispose(); _syncCancellation = new();
         _syncActive = true; TextView.IsEnabled = false; UpdateEditState();
-        _busy = true; CompareButton.IsEnabled = false; CancelButton.IsEnabled = true; ActivityLabel.Text = ModularDiff.Gui.Controls.Lang.Get("activity_sync_preview");
+        _busy = true; CompareButton.IsEnabled = false; CancelButton.IsEnabled = true; ActivityLabel.Text = Lang.Get("activity_sync_preview");
         try
         {
             var result = _folderResult;
-            var progress = new Progress<SyncProgress>(p => StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_sync_validate", p.Completed, p.Total, p.RelativePath));
+            var progress = new Progress<SyncProgress>(p => StatusLabel.Text = Lang.Get("status_sync_validate", p.Completed, p.Total, p.RelativePath));
             var plan = await Task.Run(() => planner.PlanAsync(result.LeftPath, result.RightPath, paths, mode, progress, _syncCancellation.Token));
             _syncCancellation.Token.ThrowIfCancellationRequested();
-            string scope = ModularDiff.Gui.Controls.Lang.Get(batch ? "sync_scope_batch" : "sync_scope_selected");
+            string scope = Lang.Get(batch ? "sync_scope_batch" : "sync_scope_selected");
             var dialog = new SyncPreviewWindow(plan, preview, executor, scope, SafetyContext) { Owner = this };
-            CancelButton.IsEnabled = false; ActivityLabel.Text = ModularDiff.Gui.Controls.Lang.Get("activity_previewing"); dialog.ShowDialog();
+            CancelButton.IsEnabled = false; ActivityLabel.Text = Lang.Get("activity_previewing"); dialog.ShowDialog();
             if (dialog.Result is not null)
             {
                 await RefreshAfterSync();
-                StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_sync_done", dialog.Result.Entries.Count(r => r.Outcome == SyncOutcome.Copied), dialog.Result.Entries.Count(r => r.Outcome == SyncOutcome.Failed), dialog.Result.Entries.Count(r => r.Outcome == SyncOutcome.Cancelled));
+                StatusLabel.Text = Lang.Get("status_sync_done", dialog.Result.Entries.Count(r => r.Outcome == SyncOutcome.Copied), dialog.Result.Entries.Count(r => r.Outcome == SyncOutcome.Failed), dialog.Result.Entries.Count(r => r.Outcome == SyncOutcome.Cancelled));
             }
         }
-        catch (OperationCanceledException) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_sync_plan_cancelled"); }
-        catch (Exception ex) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_sync_failed", ModularDiff.Gui.Controls.Lang.Text(ex.Message)); }
-        finally { _syncActive = false; TextView.IsEnabled = true; UpdateEditState(); _busy = false; CompareButton.IsEnabled = _plugins.Diagnostics.Count == 0; CancelButton.IsEnabled = false; ActivityLabel.Text = ModularDiff.Gui.Controls.Lang.Get("activity_ready"); }
+        catch (OperationCanceledException) { StatusLabel.Text = Lang.Get("status_sync_plan_cancelled"); }
+        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_sync_failed", Lang.Text(ex.Message)); }
+        finally { _syncActive = false; TextView.IsEnabled = true; UpdateEditState(); _busy = false; CompareButton.IsEnabled = _plugins.Diagnostics.Count == 0; CancelButton.IsEnabled = false; ActivityLabel.Text = Lang.Get("activity_ready"); }
     }
     private async Task RefreshAfterSync()
     {

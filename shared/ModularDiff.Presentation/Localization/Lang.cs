@@ -1,8 +1,6 @@
-using System.IO;
 using System.Text.Json;
-using ModularDiff.Core;
 
-namespace ModularDiff.Gui.Controls;
+namespace ModularDiff.Presentation.Localization;
 
 /// <summary>Declarative language pack engine: loads lang-*.json files from the languages/
 /// directory (same pattern as themes and grammar files). Each JSON file defines a named locale
@@ -82,7 +80,7 @@ public static class Lang
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static void Load(string path)
+    internal static void Load(string path)
     {
         try
         {
@@ -126,7 +124,7 @@ public static class Lang
     }
 
     /// <summary>Ensures every pack exposes the same key set (required for "all five filled").</summary>
-    private static void ValidateKeyParity()
+    internal static void ValidateKeyParity()
     {
         if (Packs.Count < 2) return;
         var reference = Packs.Values.OrderByDescending(p => p.Count).First();

@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The presentation layer: view models and application services. It must not reference a UI
+       framework (ArchitectureGuardTests.cs checks) — the WPF views bind to it, and it is tested
+       without a window, on any OS. -->
+  <ItemGroup><ProjectReference Include="../ModularDiff.Contracts/ModularDiff.Contracts.csproj" /><ProjectReference Include="../ModularDiff.Core/ModularDiff.Core.csproj" /></ItemGroup>
+  <ItemGroup><PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" /></ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="ModularDiff.Tests" /></ItemGroup>
+</Project>

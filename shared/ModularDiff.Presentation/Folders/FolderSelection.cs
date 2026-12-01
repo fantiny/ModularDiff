@@ -1,4 +1,4 @@
-namespace ModularDiff.Gui;
+namespace ModularDiff.Presentation.Folders;
 
 /// <summary>
 /// What one side of the folder view has selected, and how that answers input and a new row set.
@@ -23,6 +23,9 @@ public sealed class FolderSelection : ICollection<FolderNode>
     /// merely followed a new row set (<see cref="Retain"/>): that change belongs to the rows, which
     /// are announced with them.</summary>
     public event EventHandler? Changed;
+
+    /// <summary>How many changes were announced — what a listener would have been told, whether or not one is listening.</summary>
+    public int Changes { get; private set; }
 
     public bool Contains(FolderNode node) => _nodes.Contains(node);
 
@@ -74,7 +77,9 @@ public sealed class FolderSelection : ICollection<FolderNode>
         _nodes.Clear();
         _nodes.AddRange(nodes);
         Anchor = anchor;
-        if (announce) Changed?.Invoke(this, EventArgs.Empty);
+        if (!announce) return;
+        Changes++;
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     private static IEnumerable<FolderNode> Range(IReadOnlyList<FolderNode> rows, int from, int to) =>

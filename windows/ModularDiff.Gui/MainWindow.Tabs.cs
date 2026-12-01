@@ -18,7 +18,7 @@ public partial class MainWindow
     private sealed class TextSession
     {
         public required string LeftPath, RightPath;
-        public string Title = ModularDiff.Gui.Controls.Lang.Get("tab_new_compare");
+        public string Title = Lang.Get("tab_new_compare");
         /// <summary>The "new comparison" tab: both paths empty. It is adopted by the first pair
         /// compared while it is active (like a browser's new-tab page) and its title comes from the
         /// language pack.</summary>
@@ -139,7 +139,7 @@ public partial class MainWindow
     {
         var session = CreateSession(left, right);
         session.IsBlank = string.IsNullOrWhiteSpace(left) && string.IsNullOrWhiteSpace(right);
-        session.Title = session.IsBlank ? ModularDiff.Gui.Controls.Lang.Get("tab_new_compare") : PairCaption(left, right);
+        session.Title = session.IsBlank ? Lang.Get("tab_new_compare") : PairCaption(left, right);
         BuildTabButton(session);
         await SwitchToSession(session);
         return session;
@@ -228,7 +228,7 @@ public partial class MainWindow
     {
         foreach (var session in _textSessions)
         {
-            if (session.IsBlank) session.Title = ModularDiff.Gui.Controls.Lang.Get("tab_new_compare");
+            if (session.IsBlank) session.Title = Lang.Get("tab_new_compare");
             UpdateTabCaption(session);
         }
     }
@@ -253,7 +253,7 @@ public partial class MainWindow
             if (ReferenceEquals(_binarySession, session)) _binarySession = null;
             if (session.IsDirty)
             {
-                var choice = MessageBox.Show(this, ModularDiff.Gui.Controls.Lang.Get("dlg_unsaved_tab", session.Title), ModularDiff.Gui.Controls.Lang.Get("dlg_unsaved_title"),
+                var choice = MessageBox.Show(this, Lang.Get("dlg_unsaved_tab", session.Title), Lang.Get("dlg_unsaved_title"),
                     MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
                 if (choice == MessageBoxResult.Cancel) return false;
                 if (choice == MessageBoxResult.Yes)
@@ -433,14 +433,14 @@ public partial class MainWindow
         RefreshFileMessages(); RefreshHunkLabel();
         TextEmptyState.Visibility = session.IsBlank || (!binary && session.Presentation is not null && session.Presentation.Rows.Count == 0 && session.LeftBuffer is null)
             ? Visibility.Visible : Visibility.Collapsed;
-        if (session.IsBlank) TextEmptyMessage.Text = ModularDiff.Gui.Controls.Lang.Get("blank_tab_hint");
+        if (session.IsBlank) TextEmptyMessage.Text = Lang.Get("blank_tab_hint");
         LeftPath.Text = session.LeftPath;
         RightPath.Text = session.RightPath;
         RememberCommittedPaths(session.LeftPath, session.RightPath);
         UpdateSummary(); UpdateEditState(); UpdateFileStats();
         if (session.IsBlank)
         {
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_blank_tab");
+            StatusLabel.Text = Lang.Get("status_blank_tab");
             HunkLabel.Text = "";
         }
         OpenButton.IsEnabled = false;

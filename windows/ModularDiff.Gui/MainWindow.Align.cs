@@ -21,11 +21,11 @@ public partial class MainWindow
     private void StartAlignWith(DiffPane pane)
     {
         var lines = pane.SelectedSourceLines();
-        if (lines.Count == 0) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_select_align_rows"); return; }
+        if (lines.Count == 0) { StatusLabel.Text = Lang.Get("status_select_align_rows"); return; }
         _awaitingAlignTarget = true;
         _alignSourceIsLeft = ReferenceEquals(pane, LeftCode);
         _alignSourceLine = lines[0];
-        StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_align_pick_target", ModularDiff.Gui.Controls.Lang.Get(_alignSourceIsLeft ? "side_right" : "side_left"));
+        StatusLabel.Text = Lang.Get("status_align_pick_target", Lang.Get(_alignSourceIsLeft ? "side_right" : "side_left"));
         // Wire a one-shot click handler on the other pane.
         var target = _alignSourceIsLeft ? RightCode : LeftCode;
         target.MouseLeftButtonUp -= AlignTargetClicked;
@@ -39,11 +39,11 @@ public partial class MainWindow
         target.MouseLeftButtonUp -= AlignTargetClicked;
         _awaitingAlignTarget = false;
         int targetLine = target.SelectedSourceLines().FirstOrDefault();
-        if (targetLine < 1) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_align_no_target"); return; }
+        if (targetLine < 1) { StatusLabel.Text = Lang.Get("status_align_no_target"); return; }
         int left = _alignSourceIsLeft ? _alignSourceLine : targetLine;
         int right = _alignSourceIsLeft ? targetLine : _alignSourceLine;
         _alignmentHints.Add((left, right));
-        StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_align_added", left, right);
+        StatusLabel.Text = Lang.Get("status_align_added", left, right);
         _ = RealignWithHints();
         e.Handled = true;
     }
@@ -51,11 +51,11 @@ public partial class MainWindow
     private void IsolateSelection(DiffPane pane)
     {
         var lines = pane.SelectedSourceLines();
-        if (lines.Count == 0) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_select_isolate"); return; }
+        if (lines.Count == 0) { StatusLabel.Text = Lang.Get("status_select_isolate"); return; }
         bool isLeft = ReferenceEquals(pane, LeftCode);
         foreach (var line in lines)
             if (isLeft) _isolatedLeft.Add(line); else _isolatedRight.Add(line);
-        StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_isolated", lines.Count);
+        StatusLabel.Text = Lang.Get("status_isolated", lines.Count);
         _ = RealignWithHints();
     }
 
@@ -64,7 +64,7 @@ public partial class MainWindow
         _alignmentHints.Clear();
         _isolatedLeft.Clear();
         _isolatedRight.Clear();
-        StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_align_cleared");
+        StatusLabel.Text = Lang.Get("status_align_cleared");
         _ = RealignWithHints();
     }
 
@@ -87,9 +87,9 @@ public partial class MainWindow
             LeftCode.SetRows(presentation.Rows); RightCode.SetRows(presentation.Rows);
             _syncText = false;
             Overview.SetPresentation(presentation);
-            HunkLabel.Text = ModularDiff.Gui.Controls.Lang.Get("hunks_count", presentation.Hunks.Count);
+            HunkLabel.Text = Lang.Get("hunks_count", presentation.Hunks.Count);
         }
-        catch (Exception ex) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_align_failed", ModularDiff.Gui.Controls.Lang.Text(ex.Message)); }
+        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_align_failed", Lang.Text(ex.Message)); }
     }
 
     /// <summary>Cancel a pending Align With (Esc key).</summary>
@@ -99,6 +99,6 @@ public partial class MainWindow
         _awaitingAlignTarget = false;
         LeftCode.MouseLeftButtonUp -= AlignTargetClicked;
         RightCode.MouseLeftButtonUp -= AlignTargetClicked;
-        StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_align_cancelled");
+        StatusLabel.Text = Lang.Get("status_align_cancelled");
     }
 }

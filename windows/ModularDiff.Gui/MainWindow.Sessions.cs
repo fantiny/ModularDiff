@@ -39,13 +39,13 @@ public partial class MainWindow
     private static string[] WithCaption(string captionKey, string emptyKey, IEnumerable<string> entries)
     {
         var list = entries.ToArray();
-        return [ModularDiff.Gui.Controls.Lang.Get(list.Length == 0 ? emptyKey : captionKey), .. list];
+        return [Lang.Get(list.Length == 0 ? emptyKey : captionKey), .. list];
     }
 
     private void SaveSessionClick(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(LeftPath.Text) || string.IsNullOrWhiteSpace(RightPath.Text))
-        { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_session_need_paths"); return; }
+        { StatusLabel.Text = Lang.Get("status_session_need_paths"); return; }
         string suggestion = Path.GetFileName(LeftPath.Text.TrimEnd('\\', '/')) + " ↔ " + Path.GetFileName(RightPath.Text.TrimEnd('\\', '/'));
         string? name = PromptSessionName(suggestion);
         if (string.IsNullOrWhiteSpace(name)) return;
@@ -57,17 +57,17 @@ public partial class MainWindow
         SessionStore.Save(_sessions);
         RefreshSessionLists();
         SessionBox.SelectedItem = name;
-        StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_session_saved", name);
+        StatusLabel.Text = Lang.Get("status_session_saved", name);
     }
 
     private void DeleteSessionClick(object sender, RoutedEventArgs e)
     {
         // The first item is the caption, not a session.
-        if (SessionBox.SelectedIndex <= 0 || SessionBox.SelectedItem is not string name) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_session_pick_delete"); return; }
+        if (SessionBox.SelectedIndex <= 0 || SessionBox.SelectedItem is not string name) { StatusLabel.Text = Lang.Get("status_session_pick_delete"); return; }
         _sessions = _sessions.RemoveNamed(name);
         SessionStore.Save(_sessions);
         RefreshSessionLists();
-        StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("status_session_deleted", name);
+        StatusLabel.Text = Lang.Get("status_session_deleted", name);
     }
 
     private async void SessionSelected(object sender, SelectionChangedEventArgs e)
@@ -120,18 +120,18 @@ public partial class MainWindow
         var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => ReferenceEquals(w, this));
         var dialog = new Window
         {
-            Title = ModularDiff.Gui.Controls.Lang.Get("dlg_session_title"), Width = 380, SizeToContent = SizeToContent.Height,
+            Title = Lang.Get("dlg_session_title"), Width = 380, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = owner, ResizeMode = ResizeMode.NoResize,
         };
         var box = new TextBox { Text = suggestion, Margin = new Thickness(12, 4, 12, 8) };
-        var ok = new Button { Content = ModularDiff.Gui.Controls.Lang.Get("dlg_save"), Width = 92, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
-        var cancel = new Button { Content = ModularDiff.Gui.Controls.Lang.Get("dlg_cancel"), Width = 66, IsCancel = true };
+        var ok = new Button { Content = Lang.Get("dlg_save"), Width = 92, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
+        var cancel = new Button { Content = Lang.Get("dlg_cancel"), Width = 66, IsCancel = true };
         bool? confirmed = null;
         ok.Click += (_, _) => { confirmed = true; dialog.Close(); };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(12) };
         buttons.Children.Add(ok); buttons.Children.Add(cancel);
         var panel = new StackPanel();
-        panel.Children.Add(new TextBlock { Text = ModularDiff.Gui.Controls.Lang.Get("dlg_session_name"), Margin = new Thickness(12, 12, 12, 0) });
+        panel.Children.Add(new TextBlock { Text = Lang.Get("dlg_session_name"), Margin = new Thickness(12, 12, 12, 0) });
         panel.Children.Add(box); panel.Children.Add(buttons);
         dialog.Content = panel;
         box.SelectAll(); box.Loaded += (_, _) => box.Focus();

@@ -29,11 +29,11 @@ internal static class ExplorerIntegration
     }
     public static void SetClassicMenu(bool enabled)
     {
-        if (!SupportsClassicMenu) throw new PlatformNotSupportedException(Controls.Lang.Get("explorer_win11_only_err"));
+        if (!SupportsClassicMenu) throw new PlatformNotSupportedException(Lang.Get("explorer_win11_only_err"));
         using var existing = Registry.CurrentUser.OpenSubKey(ClassicKey, writable: true);
         var value = existing?.GetValue("");
         if (value is not null && value is not "")
-            throw new IOException(Controls.Lang.Get("explorer_reg_conflict"));
+            throw new IOException(Lang.Get("explorer_reg_conflict"));
         if (enabled)
         {
             using var key = Registry.CurrentUser.CreateSubKey(ClassicKey);
@@ -70,10 +70,10 @@ internal static class ExplorerIntegration
 
     public static void Install()
     {
-        string exe = Environment.ProcessPath ?? throw new IOException(Controls.Lang.Get("explorer_no_exe"));
-        if (!string.Equals(Path.GetFileName(exe), "ModularDiff.Gui.exe", StringComparison.OrdinalIgnoreCase)) throw new IOException(Controls.Lang.Get("explorer_need_publish"));
+        string exe = Environment.ProcessPath ?? throw new IOException(Lang.Get("explorer_no_exe"));
+        if (!string.Equals(Path.GetFileName(exe), "ModularDiff.Gui.exe", StringComparison.OrdinalIgnoreCase)) throw new IOException(Lang.Get("explorer_need_publish"));
         string dll = HandlerDllPath();
-        if (!File.Exists(dll)) throw new IOException(Controls.Lang.Get("explorer_no_shellex"));
+        if (!File.Exists(dll)) throw new IOException(Lang.Get("explorer_no_shellex"));
         using (Registry.CurrentUser.CreateSubKey(@"Software\Classes\CLSID\" + Clsid + @"\InprocServer32"))
         {
             Registry.SetValue(@"HKEY_CURRENT_USER\Software\Classes\CLSID\" + Clsid + @"\InprocServer32", "", dll);

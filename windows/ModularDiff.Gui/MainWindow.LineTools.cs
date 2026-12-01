@@ -161,7 +161,7 @@ public partial class MainWindow
             buffer.Apply(new TextEdit(first.Offset, last.Offset + last.Length - first.Offset, block.ToString(), Lang.Get("edit_desc_split", Lang.Text(splitter.DisplayName))));
             AfterProgrammaticEdit(pane, Lang.Get("status_split_done", Lang.Text(splitter.DisplayName), applied));
         }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_split_failed", ModularDiff.Gui.Controls.Lang.Text(ex.Message)); }
+        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_split_failed", Lang.Text(ex.Message)); }
     }
 
     private void FormatSideClick(object sender, RoutedEventArgs e)
@@ -183,7 +183,7 @@ public partial class MainWindow
             buffer.Apply(new TextEdit(0, buffer.Text.Length, LineText.Rebuild(formatted, buffer.Text), Lang.Get("edit_desc_format", Lang.Text(formatter.DisplayName))));
             AfterProgrammaticEdit(pane, Lang.Get("status_format_done", Lang.Text(formatter.DisplayName), Lang.Get(ReferenceEquals(pane, LeftCode) ? "side_left" : "side_right")));
         }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_format_failed", ModularDiff.Gui.Controls.Lang.Text(ex.Message)); }
+        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_format_failed", Lang.Text(ex.Message)); }
     }
 
     private async void RealignClick(object sender, RoutedEventArgs e)
@@ -201,7 +201,7 @@ public partial class MainWindow
     private void AutoRealignChanged(object sender, RoutedEventArgs e)
     {
         _autoRealign = AutoRealignToggle.IsChecked == true;
-        if (!_autoRealign && HasDirtyBuffers) HunkLabel.Text = ModularDiff.Gui.Controls.Lang.Get("hunks_unaligned");
+        if (!_autoRealign && HasDirtyBuffers) HunkLabel.Text = Lang.Get("hunks_unaligned");
     }
 
     /// <summary>Shared tail for edits issued from line tools: refresh the draft view and
@@ -211,6 +211,6 @@ public partial class MainWindow
         _activePane = pane;
         ShowDraft(); UpdateEditState();
         if (_autoRealign) _editTask = RecompareBuffers(false);
-        else { HunkLabel.Text = ModularDiff.Gui.Controls.Lang.Get("hunks_unaligned"); StatusLabel.Text = message; }
+        else { HunkLabel.Text = Lang.Get("hunks_unaligned"); StatusLabel.Text = message; }
     }
 }

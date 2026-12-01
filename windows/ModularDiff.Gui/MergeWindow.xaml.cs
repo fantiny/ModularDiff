@@ -43,8 +43,8 @@ public partial class MergeWindow : Window
         _plugins = App.Plugins;   // shared catalog, disposed by App
         InitializeComponent();
         LocalizeUI();
-        Controls.Lang.Changed += LocalizeUI;
-        Closed += (_, _) => Controls.Lang.Changed -= LocalizeUI;
+        Lang.Changed += LocalizeUI;
+        Closed += (_, _) => Lang.Changed -= LocalizeUI;
         if (_gitOutputPath is not null)
             Closing += (_, _) =>
             {
@@ -69,9 +69,9 @@ public partial class MergeWindow : Window
 
     private static Brush Brush(string color) => (Brush)new BrushConverter().ConvertFromString(color)!;
 
-    private void BrowseBase(object sender, RoutedEventArgs e) => Browse(BasePath, Controls.Lang.Get("merge_browse_base"));
-    private void BrowseLeft(object sender, RoutedEventArgs e) => Browse(LeftPath, Controls.Lang.Get("merge_browse_left"));
-    private void BrowseRight(object sender, RoutedEventArgs e) => Browse(RightPath, Controls.Lang.Get("merge_browse_right"));
+    private void BrowseBase(object sender, RoutedEventArgs e) => Browse(BasePath, Lang.Get("merge_browse_base"));
+    private void BrowseLeft(object sender, RoutedEventArgs e) => Browse(LeftPath, Lang.Get("merge_browse_left"));
+    private void BrowseRight(object sender, RoutedEventArgs e) => Browse(RightPath, Lang.Get("merge_browse_right"));
     private static void Browse(TextBox box, string title)
     {
         var dialog = new OpenFileDialog { Title = title };
@@ -83,7 +83,7 @@ public partial class MergeWindow : Window
     private void LocalizeUI()
     {
         Controls.Loc.Apply(this);
-        if (!_everMerged) StatusLabel.Text = Controls.Lang.Get("merge_hint");
+        if (!_everMerged) StatusLabel.Text = Lang.Get("merge_hint");
         UpdateNavigation();
     }
 
@@ -97,8 +97,8 @@ public partial class MergeWindow : Window
         try
         {
             if (!File.Exists(BasePath.Text) || !File.Exists(LeftPath.Text) || !File.Exists(RightPath.Text))
-            { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("merge_need_three_files"); return; }
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("merge_working");
+            { StatusLabel.Text = Lang.Get("merge_need_three_files"); return; }
+            StatusLabel.Text = Lang.Get("merge_working");
             string baseText = await File.ReadAllTextAsync(BasePath.Text);
             string leftText = await File.ReadAllTextAsync(LeftPath.Text);
             string rightText = await File.ReadAllTextAsync(RightPath.Text);
@@ -113,9 +113,9 @@ public partial class MergeWindow : Window
             _painting = false;
             PaintConflicts();
             _everMerged = true;
-            StatusLabel.Text = merged.Clean ? ModularDiff.Gui.Controls.Lang.Get("merge_clean_status") : ModularDiff.Gui.Controls.Lang.Get("merge_conflicts_status", merged.Conflicts);
+            StatusLabel.Text = merged.Clean ? Lang.Get("merge_clean_status") : Lang.Get("merge_conflicts_status", merged.Conflicts);
         }
-        catch (Exception ex) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("merge_failed", Controls.Lang.Text(ex.Message)); }
+        catch (Exception ex) { StatusLabel.Text = Lang.Get("merge_failed", Lang.Text(ex.Message)); }
     }
 
     /// <summary>Re-parses conflict markers, colors the blocks and refreshes navigation state.</summary>
@@ -167,8 +167,8 @@ public partial class MergeWindow : Window
         TakeLeft.IsEnabled = TakeRight.IsEnabled = any;
         Save.IsEnabled = Result.Document.Blocks.Count > 0;
         ConflictLabel.Text = any
-            ? Controls.Lang.Get("merge_conflict_index", _currentConflict + 1, _conflicts.Count)
-            : _painting ? "" : Controls.Lang.Get(_everMerged ? "merge_no_conflicts" : "merge_not_merged");
+            ? Lang.Get("merge_conflict_index", _currentConflict + 1, _conflicts.Count)
+            : _painting ? "" : Lang.Get(_everMerged ? "merge_no_conflicts" : "merge_not_merged");
     }
 
     private void ResultChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
@@ -211,14 +211,14 @@ public partial class MergeWindow : Window
         }
         _currentConflict = Math.Min(_currentConflict, _conflicts.Count - 2);
         PaintConflicts();
-        StatusLabel.Text = _conflicts.Count == 0 ? ModularDiff.Gui.Controls.Lang.Get("merge_all_resolved") : ModularDiff.Gui.Controls.Lang.Get("merge_took_side", ModularDiff.Gui.Controls.Lang.Get(left ? "side_left" : "side_right"), _conflicts.Count);
+        StatusLabel.Text = _conflicts.Count == 0 ? Lang.Get("merge_all_resolved") : Lang.Get("merge_took_side", Lang.Get(left ? "side_left" : "side_right"), _conflicts.Count);
     }
 
     private async void SaveClick(object sender, RoutedEventArgs e)
     {
         var dialog = new SaveFileDialog
         {
-            Title = Controls.Lang.Get("merge_save_dialog_title"),
+            Title = Lang.Get("merge_save_dialog_title"),
             FileName = string.IsNullOrWhiteSpace(LeftPath.Text) ? "merged.txt" : Path.GetFileName(LeftPath.Text),
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -226,8 +226,8 @@ public partial class MergeWindow : Window
         {
             var text = new TextRange(Result.Document.ContentStart, Result.Document.ContentEnd).Text;
             await File.WriteAllTextAsync(dialog.FileName, text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine));
-            StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("merge_saved", dialog.FileName);
+            StatusLabel.Text = Lang.Get("merge_saved", dialog.FileName);
         }
-        catch (Exception ex) { StatusLabel.Text = ModularDiff.Gui.Controls.Lang.Get("merge_save_failed", Controls.Lang.Text(ex.Message)); }
+        catch (Exception ex) { StatusLabel.Text = Lang.Get("merge_save_failed", Lang.Text(ex.Message)); }
     }
 }

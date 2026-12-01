@@ -152,7 +152,7 @@ public partial class MainWindow
         var rootRow = (Border)VisualTreeHelper.GetChild(host, 0);
         Require(rows[0].IsDirectory && ReferenceEquals(rootRow.DataContext, rows[0]) && Arrow(rootRow) == "▸", $"The collapsed root must show a closed arrow (shows '{Arrow(rootRow)}').");
         // The root, its first library and that library's src folder, opened one after the other, put a file row on screen.
-        Folder.Toggle(rows[0]); Folder.Toggle(rows[1]); Folder.Toggle(rows[2]); UpdateLayout();
+        Folder.ToggleCommand.Execute(rows[0]); Folder.ToggleCommand.Execute(rows[1]); Folder.ToggleCommand.Execute(rows[2]); UpdateLayout();
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);   // a binding takes its new value in a later pass
         Require(ReferenceEquals(rootRow, VisualTreeHelper.GetChild(host, 0)) && ReferenceEquals(rootRow.DataContext, rows[0]), "Expanding the root must keep its row on the root.");
         Require(Arrow(rootRow) == "▾", $"An expanded folder must show an open arrow (shows '{Arrow(rootRow)}').");
@@ -167,7 +167,7 @@ public partial class MainWindow
         Require(Glyph(fileRow) == "!" && Glyph(libraryRow) == "!" && Glyph(rootRow) == "!",
             $"A file that turns into an error under its row, and the folders above it, must be redrawn (shows '{Glyph(fileRow)}', '{Glyph(libraryRow)}', '{Glyph(rootRow)}').");
         _tree.ApplyFileUpdate(new FileComparison(resolved.RelativePath, statusBefore, []), _folderResult.LeftPath, _folderResult.RightPath);
-        Folder.Toggle(rows[2]); Folder.Toggle(rows[1]); Folder.Toggle(rows[0]); UpdateLayout();   // back as the smoke found it
+        Folder.ToggleCommand.Execute(rows[2]); Folder.ToggleCommand.Execute(rows[1]); Folder.ToggleCommand.Execute(rows[0]); UpdateLayout();   // back as the smoke found it
         await FilterSmokeGestures();
     }
 
@@ -226,7 +226,7 @@ public partial class MainWindow
         rows = LeftFolders.Rows;
         var asked = new List<FolderNode>();
         ICommand open = LeftFolders.ActivateCommand ?? throw new InvalidOperationException("The folder list has no command to open a row.");
-        LeftFolders.SetCurrentValue(FolderList.ActivateCommandProperty, new RelayCommand<FolderNode>(asked.Add));
+        LeftFolders.SetCurrentValue(FolderList.ActivateCommandProperty, new RelayCommand<FolderNode>(node => asked.Add(node!)));
         try
         {
             RightFolders.SelectedItem = RightFolders.Rows[9];   // the other side keeps its own pick: opening may pair with it
@@ -273,7 +273,7 @@ public partial class MainWindow
         Require(!Folder.RegexQuery && Folder.Rows.Count == 0, $"As text, '\\.js$' matches no path ({Folder.Rows.Count} rows).");
         FolderSearchRegex.IsChecked = true; UpdateLayout();
         FolderSearch.Text = "("; UpdateLayout();
-        Require(Folder.FilterError is not null && StatusLabel.Text == ModularDiff.Gui.Controls.Lang.Text(Folder.FilterError), "A broken expression must say why on the status line, in the interface language.");
+        Require(Folder.FilterError is not null && StatusLabel.Text == Lang.Text(Folder.FilterError), "A broken expression must say why on the status line, in the interface language.");
         Invoke(Bound(Folder.ClearFilterCommand));
         UpdateLayout();
         Require(FolderSearch.Text == "" && Folder.Rows.Count == 1 && ReferenceEquals(LeftFolders.SelectedItem, root), "The clear button must empty the filter and bring the root back, selected.");
