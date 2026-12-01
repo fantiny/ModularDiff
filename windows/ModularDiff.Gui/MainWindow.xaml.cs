@@ -54,7 +54,7 @@ public partial class MainWindow : Window
     private string _folderProgressStatus = "";
     private string _folderProgressActivity = "";
     private volatile bool _folderUiDirty;
-    private DispatcherTimer? _folderUiTimer;
+    private IDisposable? _folderUiTimer;
     private double _codeFontSize = 14;
     private static int _windowCount;
     private sealed record ModuleChoice(string? Id, string DisplayName);
@@ -93,7 +93,7 @@ public partial class MainWindow : Window
         PresentationBox.ItemsSource = _plugins.GetAll<ITextPresentation>();
         PresentationBox.SelectedItem = _plugins.GetAll<ITextPresentation>().FirstOrDefault(p => p.Id == "side-by-side") ?? _plugins.GetAll<ITextPresentation>().FirstOrDefault();
         FormatBox.ItemsSource = _plugins.GetAll<IResultFormatter>(); FormatBox.SelectedIndex = 0;
-        LeftPath.Text = Arg("--left") ?? ""; RightPath.Text = Arg("--right") ?? "";
+        ViewModel.LeftPath = Arg("--left") ?? ""; ViewModel.RightPath = Arg("--right") ?? "";
         Status.PluginSummary = Lang.Get("plugins_loaded", _plugins.GetAll<IPlugin>().Count);
         LeftCode.ViewChanged += CodeScrolled; RightCode.ViewChanged += CodeScrolled;
         LeftCode.RowSelected += index => CodeSelected(index, LeftCode);
@@ -145,17 +145,6 @@ public partial class MainWindow : Window
         }
         return patterns.Length > 0 ? patterns : null;
     }
-    private void BrowseFile(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFileDialog { Title = Lang.Get("browse_compare_file") };
-        if (dialog.ShowDialog(this) == true) Target(sender).Text = dialog.FileName;
-    }
-    private void BrowseFolder(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFolderDialog { Title = Lang.Get("browse_compare_folder") };
-        if (dialog.ShowDialog(this) == true) Target(sender).Text = dialog.FolderName;
-    }
-    private TextBox Target(object sender) => (string)((Button)sender).Tag == "left" ? LeftPath : RightPath;
     // The Compare button and Enter share one entry: validate, then re-compare (CommitPathBarAsync).
     private async void CompareClick(object sender, RoutedEventArgs e) => await CommitPathBarAsync();
 
@@ -389,18 +378,12 @@ public partial class MainWindow : Window
     private void StartFolderUiTimer()
     {
         StopFolderUiTimer();
-        _folderUiTimer = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = TimeSpan.FromMilliseconds(120),
-        };
-        _folderUiTimer.Tick += (_, _) => FlushFolderUi(force: false);
-        _folderUiTimer.Start();
+        _folderUiTimer = ViewModel.Dispatcher.Every(TimeSpan.FromMilliseconds(120), () => FlushFolderUi(force: false));
     }
 
     private void StopFolderUiTimer()
     {
-        if (_folderUiTimer is null) return;
-        _folderUiTimer.Stop();
+        _folderUiTimer?.Dispose();
         _folderUiTimer = null;
     }
 

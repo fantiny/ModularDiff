@@ -10,11 +10,13 @@ namespace ModularDiff.Presentation.Shell;
 /// </summary>
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
-    public MainViewModel(FolderViewModel folder, StatusBarViewModel status, LanguageViewModel language, IWindowService windows)
+    public MainViewModel(FolderViewModel folder, StatusBarViewModel status, LanguageViewModel language, IDialogService dialogs, IUiDispatcher dispatcher, IWindowService windows)
     {
         Folder = folder;
         Status = status;
         Language = language;
+        Dialogs = dialogs;
+        Dispatcher = dispatcher;
         Windows = windows;
         Lang.Changed += OnLanguageChanged;
     }
@@ -28,7 +30,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>The interface language.</summary>
     public LanguageViewModel Language { get; }
 
+    public IDialogService Dialogs { get; }
+    public IUiDispatcher Dispatcher { get; }
     private IWindowService Windows { get; }
+
+    // ── path bar ──
+    [ObservableProperty] private string _leftPath = "";
+    [ObservableProperty] private string _rightPath = "";
+
+    [RelayCommand] private void BrowseLeftFile() { if (Dialogs.PickFile(Lang.Get("browse_compare_file")) is { } path) LeftPath = path; }
+    [RelayCommand] private void BrowseLeftFolder() { if (Dialogs.PickFolder(Lang.Get("browse_compare_folder")) is { } path) LeftPath = path; }
+    [RelayCommand] private void BrowseRightFile() { if (Dialogs.PickFile(Lang.Get("browse_compare_file")) is { } path) RightPath = path; }
+    [RelayCommand] private void BrowseRightFolder() { if (Dialogs.PickFolder(Lang.Get("browse_compare_folder")) is { } path) RightPath = path; }
 
     /// <summary>Whether the text view (a file tab) is on screen rather than the folder view.</summary>
     [ObservableProperty]
