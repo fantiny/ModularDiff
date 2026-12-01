@@ -38,24 +38,24 @@ public partial class MainWindow
         Add(Lang.Get("menu_cut"), hasSelection, () => { SafeClipboard(() => Clipboard.SetText(pane.SelectedText())); pane.ReplaceSelection("", "Cut"); });
         Add(Lang.Get("menu_copy"), hasSelection, () => SafeClipboard(() => Clipboard.SetText(pane.SelectedText())));
         Add(Lang.Get("menu_paste"), Clipboard.ContainsText(), () => pane.ReplaceSelection(Clipboard.GetText(), "Paste"));
-        Add(Lang.Get("menu_copy_all_right"), TextView.Visibility == Visibility.Visible && MergeRightButton.IsEnabled,
+        Add(Lang.Get("menu_copy_all_right"), ViewModel.IsTextView && MergeRightButton.IsEnabled,
             () => _ = CopyAllBlocks(true));
-        Add(Lang.Get("menu_copy_all_left"), TextView.Visibility == Visibility.Visible && MergeLeftButton.IsEnabled,
+        Add(Lang.Get("menu_copy_all_left"), ViewModel.IsTextView && MergeLeftButton.IsEnabled,
             () => _ = CopyAllBlocks(false));
         menu.Items.Add(new Separator());
         Add(Lang.Get(toRight ? "menu_copy_diff_right" : "menu_copy_diff_left"),
-            TextView.Visibility == Visibility.Visible && MergeRightButton.IsEnabled,
+            ViewModel.IsTextView && MergeRightButton.IsEnabled,
             () => _ = CopyBlock(toRight));
         Add(Lang.Get(toRight ? "menu_copy_selection_right" : "menu_copy_selection_left"),
-            hasSelection && TextView.Visibility == Visibility.Visible,
+            hasSelection && ViewModel.IsTextView,
             () => CopySelectionToSide(toRight));
         Add(Lang.Get(toRight ? "menu_copy_line_right" : "menu_copy_line_left"),
-            TextView.Visibility == Visibility.Visible && pane.Buffer is not null,
+            ViewModel.IsTextView && pane.Buffer is not null,
             () => CopyLineToSide(toRight));
         menu.Items.Add(new Separator());
         // File transforms come exclusively from IFileTypeProvider plugins (GenericFileTools covers all types).
         // Manual alignment (Beyond Compare's Align With / Isolate)
-        if (TextView.Visibility == Visibility.Visible && pane.Buffer is not null)
+        if (ViewModel.IsTextView && pane.Buffer is not null)
         {
             menu.Items.Add(new Separator());
             Add(Lang.Get("menu_align_with"), hasSelection, () => StartAlignWith(pane));
@@ -161,19 +161,19 @@ public partial class MainWindow
             buffer.Apply(new TextEdit(first.Offset, last.Offset + last.Length - first.Offset, block.ToString(), Lang.Get("edit_desc_split", Lang.Text(splitter.DisplayName))));
             AfterProgrammaticEdit(pane, Lang.Get("status_split_done", Lang.Text(splitter.DisplayName), applied));
         }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_split_failed", Lang.Text(ex.Message)); }
+        catch (Exception ex) { Status.Text = Lang.Get("status_split_failed", Lang.Text(ex.Message)); }
     }
 
     private void FormatSideClick(object sender, RoutedEventArgs e)
     {
         var pane = _activePane ?? LeftCode;
-        if (pane.Buffer is null) { StatusLabel.Text = Lang.Get("status_readonly_format"); return; }
+        if (pane.Buffer is null) { Status.Text = Lang.Get("status_readonly_format"); return; }
         var buffer = pane.Buffer;
         var formatter = _plugins.GetAll<ICodeFormatter>().FirstOrDefault(f => f.CanFormat(buffer.Path));
         if (formatter is null)
         {
             string available = string.Join(", ", _plugins.GetAll<ICodeFormatter>().Select(f => Lang.Text(f.DisplayName)));
-            StatusLabel.Text = Lang.Get("status_no_formatter", Path.GetFileName(buffer.Path), available.Length > 0 ? Lang.Get("status_formatter_list", available) : "");
+            Status.Text = Lang.Get("status_no_formatter", Path.GetFileName(buffer.Path), available.Length > 0 ? Lang.Get("status_formatter_list", available) : "");
             return;
         }
         try
@@ -183,7 +183,7 @@ public partial class MainWindow
             buffer.Apply(new TextEdit(0, buffer.Text.Length, LineText.Rebuild(formatted, buffer.Text), Lang.Get("edit_desc_format", Lang.Text(formatter.DisplayName))));
             AfterProgrammaticEdit(pane, Lang.Get("status_format_done", Lang.Text(formatter.DisplayName), Lang.Get(ReferenceEquals(pane, LeftCode) ? "side_left" : "side_right")));
         }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_format_failed", Lang.Text(ex.Message)); }
+        catch (Exception ex) { Status.Text = Lang.Get("status_format_failed", Lang.Text(ex.Message)); }
     }
 
     private async void RealignClick(object sender, RoutedEventArgs e)
@@ -192,16 +192,16 @@ public partial class MainWindow
         _editTask = RecompareBuffers(false);
         await _editTask;
         string failToken = Lang.Get("fail_token");
-        bool failed = StatusLabel.Text.Contains(failToken, StringComparison.Ordinal)
-            || StatusLabel.Text.Contains("fail", StringComparison.OrdinalIgnoreCase);
-        if (StatusLabel.Text.Length == 0 || !failed)
-            StatusLabel.Text = Lang.Get("status_realigned");
+        bool failed = Status.Text.Contains(failToken, StringComparison.Ordinal)
+            || Status.Text.Contains("fail", StringComparison.OrdinalIgnoreCase);
+        if (Status.Text.Length == 0 || !failed)
+            Status.Text = Lang.Get("status_realigned");
     }
 
     private void AutoRealignChanged(object sender, RoutedEventArgs e)
     {
         _autoRealign = AutoRealignToggle.IsChecked == true;
-        if (!_autoRealign && HasDirtyBuffers) HunkLabel.Text = Lang.Get("hunks_unaligned");
+        if (!_autoRealign && HasDirtyBuffers) Status.Hunk = Lang.Get("hunks_unaligned");
     }
 
     /// <summary>Shared tail for edits issued from line tools: refresh the draft view and
@@ -211,6 +211,6 @@ public partial class MainWindow
         _activePane = pane;
         ShowDraft(); UpdateEditState();
         if (_autoRealign) _editTask = RecompareBuffers(false);
-        else { HunkLabel.Text = Lang.Get("hunks_unaligned"); StatusLabel.Text = message; }
+        else { Status.Hunk = Lang.Get("hunks_unaligned"); Status.Text = message; }
     }
 }

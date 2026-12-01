@@ -2,6 +2,7 @@
  <Application.Resources>
   <ui:LocTextConverter x:Key="LocText"/>
   <c:DepthToIndentConverter x:Key="DepthToIndent"/>
+  <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
   <DataTemplate x:Key="PluginNameTemplate"><TextBlock Text="{Binding DisplayName, Converter={StaticResource LocText}}"/></DataTemplate>
   <Style TargetType="Button">
    <Setter Property="Padding" Value="11,6"/><Setter Property="Margin" Value="2,0"/><Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#364457"/><Setter Property="BorderBrush" Value="#CCD3DE"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Cursor" Value="Hand"/>

@@ -4,6 +4,10 @@ public enum DialogButtons { OK, YesNo, YesNoCancel }
 
 public enum DialogIcon { None, Information, Warning, Error }
 
+/// <summary>What the user answered. A dialog closed another way — ×, Esc — counts as Cancel:
+/// the cautious choice, under which nothing is dropped.</summary>
+public enum DialogAnswer { Cancel, Yes, No }
+
 /// <summary>
 /// What a view model may ask of the user or the desktop. A view model cannot open a dialog — it
 /// does not know a UI framework — so it asks the one service the host provides; the WPF host
@@ -11,9 +15,8 @@ public enum DialogIcon { None, Information, Warning, Error }
 /// </summary>
 public interface IDialogService
 {
-    /// <summary>A message with buttons; the button pressed, or null when the dialog was closed
-    /// another way (which callers treat like Cancel).</summary>
-    bool? Ask(string message, string title, DialogButtons buttons = DialogButtons.YesNoCancel, DialogIcon icon = DialogIcon.Warning);
+    /// <summary>A message with buttons: Yes for OK, Yes, or No; Cancel for Cancel or closed.</summary>
+    DialogAnswer Ask(string message, string title, DialogButtons buttons = DialogButtons.YesNoCancel, DialogIcon icon = DialogIcon.Warning);
 
     /// <summary>A message with an OK button.</summary>
     void Inform(string message, string title);
@@ -24,11 +27,12 @@ public interface IDialogService
     /// <summary>An existing folder, or null.</summary>
     string? PickFolder(string title);
 
-    /// <summary>Where to save a file: a path that does not have to exist yet, or null.</summary>
+    /// <summary>Where to save a file: a path that need not exist yet, or null.</summary>
     string? PickSaveFile(string title, string filter, string defaultExtension, string fileName);
 
-    /// <summary>One line of text from the user — a line number, a name — or null when cancelled.</summary>
-    string? Prompt(string title, string hint, string initial);
+    /// <summary>One line of text from the user — a line number, a name — or null when cancelled.
+    /// <paramref name="confirmKey"/> names the pack key of the confirming button's caption.</summary>
+    string? Prompt(string title, string hint, string initial, string confirmKey);
 }
 
 /// <summary>

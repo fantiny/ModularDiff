@@ -69,7 +69,7 @@ public partial class MainWindow
             Require(_rightBuffer.Text == cssRight, "Split undo must restore in one step");
             AutoRealignToggle.IsChecked = false;
             ApplySplit(RightCode, splitter, [1]);
-            Require(HunkLabel.Text.Contains(Lang.Get("hunks_unaligned")), "Manual realign pending hint");   // 与语言包比较:界面语言随用户选择持久化,不一定是中文
+            Require(Status.Hunk.Contains(Lang.Get("hunks_unaligned")), "Manual realign pending hint");   // 与语言包比较:界面语言随用户选择持久化,不一定是中文
             string splitDraft = _rightBuffer.Text;
             RealignClick(this, new RoutedEventArgs()); await _editTask;
             Require(_presentation is not null && _presentation.Rows.Count > 3, "Manual realign recomputes");
@@ -142,7 +142,7 @@ public partial class MainWindow
             CopySelectionToSide(true); await _editTask;
             Require(_rightBuffer!.Text == "alpha\r\nbeta\r\ngamma\r\n",
                 "copy-line on CRLF keeps line endings intact: [" + _rightBuffer.Text.Replace("\r", "\\r").Replace("\n", "\\n")
-                + "] status: " + StatusLabel.Text);
+                + "] status: " + Status.Text);
 
             // K1:MergeWindow 按生产路径构造(--git-merge 的 MERGED 走构造函数),Close 触发写盘与完成事件。
             string mergeBase = Path.Combine(root, "m-base.txt"), mergeLocal = Path.Combine(root, "m-local.txt"),

@@ -312,7 +312,7 @@ public partial class MainWindow
         // early-return with the file view still collapsed.
         if (ReferenceEquals(session, _activeSession))
         {
-            if (TextView.Visibility != Visibility.Visible)
+            if (!ViewModel.IsTextView)
             {
                 SetView(true);
                 await RestoreSessionStateAsync(session); // folder chrome may have overwritten path boxes
@@ -433,15 +433,15 @@ public partial class MainWindow
         RefreshFileMessages(); RefreshHunkLabel();
         TextEmptyState.Visibility = session.IsBlank || (!binary && session.Presentation is not null && session.Presentation.Rows.Count == 0 && session.LeftBuffer is null)
             ? Visibility.Visible : Visibility.Collapsed;
-        if (session.IsBlank) TextEmptyMessage.Text = Lang.Get("blank_tab_hint");
+        if (session.IsBlank) Status.EmptyMessage = Lang.Get("blank_tab_hint");
         LeftPath.Text = session.LeftPath;
         RightPath.Text = session.RightPath;
         RememberCommittedPaths(session.LeftPath, session.RightPath);
         UpdateSummary(); UpdateEditState(); UpdateFileStats();
         if (session.IsBlank)
         {
-            StatusLabel.Text = Lang.Get("status_blank_tab");
-            HunkLabel.Text = "";
+            Status.Text = Lang.Get("status_blank_tab");
+            Status.Hunk = "";
         }
         OpenButton.IsEnabled = false;
         PreviousFileButton.IsEnabled = NextFileButton.IsEnabled = _folderResult is not null;

@@ -87,7 +87,7 @@ public partial class MainWindow
         await CompareAsync();
         var restored = Folder.Rows.FirstOrDefault(n => n.RelativePath == reopen);
         if (restored is not null) LeftFolders.SelectedItem = RightFolders.SelectedItem = restored;
-        StatusLabel.Text = Lang.Get("status_batch_copy_done", copied, failed > 0 ? Lang.Get("status_batch_copy_fail_suffix", failed) : "");
+        Status.Text = Lang.Get("status_batch_copy_done", copied, failed > 0 ? Lang.Get("status_batch_copy_fail_suffix", failed) : "");
     }
 
     private async Task CopyFolderFile(FolderNode node, bool fromLeft)
@@ -98,7 +98,7 @@ public partial class MainWindow
         if (!fromLeft) (source, target) = (target, source);
         try
         {
-            if (!File.Exists(source)) { StatusLabel.Text = Lang.Get("status_source_missing", source); return; }
+            if (!File.Exists(source)) { Status.Text = Lang.Get("status_source_missing", source); return; }
             if (File.Exists(target))
             {
                 var choice = MessageBox.Show(this, Lang.Get("dlg_copy_overwrite", target), Lang.Get("dlg_copy_overwrite_title"), MessageBoxButton.YesNo, MessageBoxImage.Warning);
@@ -110,8 +110,8 @@ public partial class MainWindow
             await CompareAsync();   // refresh the folder comparison after the copy
             var restored = Folder.Rows.FirstOrDefault(n => n.RelativePath == reopen);
             if (restored is not null) LeftFolders.SelectedItem = RightFolders.SelectedItem = restored;
-            StatusLabel.Text = Lang.Get("status_copied_to", target);
+            Status.Text = Lang.Get("status_copied_to", target);
         }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_copy_failed", Lang.Text(ex.Message)); }
+        catch (Exception ex) { Status.Text = Lang.Get("status_copy_failed", Lang.Text(ex.Message)); }
     }
 }

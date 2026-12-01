@@ -43,7 +43,7 @@ public partial class MainWindow
         _editCancellation?.Cancel(); _bufferDiff = null;
         _leftBuffer = _rightBuffer = null; LeftCode.AttachBuffer(null); RightCode.AttachBuffer(null);
         UpdateEditState();
-        if (FileStatsLabel is not null) UpdateFileStats();
+        if (Status.FileStats is not null) UpdateFileStats();
     }
     private async Task AttachEditors(string left, string right, CancellationToken token)
     {
@@ -60,7 +60,7 @@ public partial class MainWindow
             UpdateFileStats();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
-        { ClearEditors(); StatusLabel.Text = Lang.Get("status_readonly_keep", Lang.Text(ex.Message)); }
+        { ClearEditors(); Status.Text = Lang.Get("status_readonly_keep", Lang.Text(ex.Message)); }
         UpdateEditState();
     }
     private void EditRequested(DiffPane pane, TextEdit edit)
@@ -71,9 +71,9 @@ public partial class MainWindow
             pane.Buffer.Apply(edit); _activePane = pane;
             ShowDraft(); UpdateEditState();
             if (_autoRealign) _editTask = RecompareBuffers(true);
-            else HunkLabel.Text = Lang.Get("hunks_unaligned");
+            else Status.Hunk = Lang.Get("hunks_unaligned");
         }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_edit_failed", Lang.Text(ex.Message)); }
+        catch (Exception ex) { Status.Text = Lang.Get("status_edit_failed", Lang.Text(ex.Message)); }
     }
     private void ShowDraft()
     {
@@ -88,7 +88,7 @@ public partial class MainWindow
             rows.Add(new(i, a, b));
         }
         _syncText = true; LeftCode.SetRows(rows, false); RightCode.SetRows(rows, false); _syncText = false;
-        TextEmptyState.Visibility = Visibility.Collapsed; HunkLabel.Text = Lang.Get("activity_recomparing"); ActivityLabel.Text = Lang.Get("activity_buffer_updated");
+        TextEmptyState.Visibility = Visibility.Collapsed; Status.Hunk = Lang.Get("activity_recomparing"); Status.Activity = Lang.Get("activity_buffer_updated");
         Overview.SetPresentation(null); ExportButton.IsEnabled = false;
     }
     private async Task RecompareBuffers(bool debounce)
@@ -115,20 +115,20 @@ public partial class MainWindow
             if (_presentation is not null && row >= 0 && row < _presentation.Rows.Count)
             {
                 _currentHunk = _presentation.Rows[row].HunkId;
-                if (_currentHunk >= 0) HunkLabel.Text = Lang.Get("hunks_index", _currentHunk + 1, _presentation.Hunks.Count);
+                if (_currentHunk >= 0) Status.Hunk = Lang.Get("hunks_index", _currentHunk + 1, _presentation.Hunks.Count);
             }
-            ExportButton.IsEnabled = true; ActivityLabel.Text = Lang.Get("activity_ready"); UpdateEditState();
+            ExportButton.IsEnabled = true; Status.Activity = Lang.Get("activity_ready"); UpdateEditState();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (!token.IsCancellationRequested) { _bufferDiff = null; UpdateEditState(); StatusLabel.Text = Lang.Get("status_recompare_failed", Lang.Text(ex.Message)); }
+            if (!token.IsCancellationRequested) { _bufferDiff = null; UpdateEditState(); Status.Text = Lang.Get("status_recompare_failed", Lang.Text(ex.Message)); }
         }
     }
     private void UpdateEditState()
     {
         if (SaveLeftButton is null) return;
-        bool text = TextView.Visibility == Visibility.Visible && !_syncActive;
+        bool text = ViewModel.IsTextView && !_syncActive;
         bool validDiff = _bufferDiff is not null && _leftBuffer?.Version == _bufferDiff.LeftVersion && _rightBuffer?.Version == _bufferDiff.RightVersion;
         // Path-bar Save Left/Right sit next to the address boxes; disable on the folder tab
         // so directory roots are not paired with file-buffer save actions.
@@ -142,12 +142,12 @@ public partial class MainWindow
         if (!text)
         {
             bool dirtyTabs = _textSessions.Any(s => s.IsDirty || (ReferenceEquals(s, _activeSession) && HasDirtyBuffers));
-            EditStatusLabel.Text = dirtyTabs ? Lang.Get("edit_status_dirty_tabs") : Lang.Get("edit_status_folder");
-            EditStatusLabel.ToolTip = dirtyTabs ? Lang.Get("edit_status_dirty_tabs_tip") : Lang.Get("edit_status_folder_tip");
+            Status.EditStatus = dirtyTabs ? Lang.Get("edit_status_dirty_tabs") : Lang.Get("edit_status_folder");
+            Status.EditStatusToolTip = dirtyTabs ? Lang.Get("edit_status_dirty_tabs_tip") : Lang.Get("edit_status_folder_tip");
             return;
         }
-        EditStatusLabel.Text = _activeSession is { IsBlank: true } ? "" : _leftBuffer is null ? Lang.Get("edit_status_readonly") : HasDirtyBuffers ? Lang.Get("edit_status_dirty") : Lang.Get("edit_status_saved");
-        EditStatusLabel.ToolTip = _leftBuffer is null ? Lang.Get("readonly_tooltip") : Lang.Get("dirty_tooltip");
+        Status.EditStatus = _activeSession is { IsBlank: true } ? "" : _leftBuffer is null ? Lang.Get("edit_status_readonly") : HasDirtyBuffers ? Lang.Get("edit_status_dirty") : Lang.Get("edit_status_saved");
+        Status.EditStatusToolTip = _leftBuffer is null ? Lang.Get("readonly_tooltip") : Lang.Get("dirty_tooltip");
         if (_leftBuffer is not null && _rightBuffer is not null)
         {
             LeftFileTitle.Text = (_leftBuffer.IsDirty ? "● " : "") + _leftBuffer.Path;
@@ -186,9 +186,9 @@ public partial class MainWindow
             ShowDraft(); UpdateEditState();
             _editTask = RecompareBuffers(false);
             await _editTask;
-            StatusLabel.Text = Lang.Get("status_copied_hunks", copied, Lang.Get(toRight ? "side_right" : "side_left"));
+            Status.Text = Lang.Get("status_copied_hunks", copied, Lang.Get(toRight ? "side_right" : "side_left"));
         }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_copy_all_failed", copied, Lang.Text(ex.Message)); }
+        catch (Exception ex) { Status.Text = Lang.Get("status_copy_all_failed", copied, Lang.Text(ex.Message)); }
     }
     private async Task CopyBlock(bool toRight)
     {
@@ -201,7 +201,7 @@ public partial class MainWindow
             await _editTask;
             NavigateHunk(1);   // like Beyond Compare: after a block copy, advance to the next difference
         }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_copy_block_failed", Lang.Text(ex.Message)); }
+        catch (Exception ex) { Status.Text = Lang.Get("status_copy_block_failed", Lang.Text(ex.Message)); }
     }
     private void HistoryRequested(DiffPane pane, bool redo)
     {
@@ -229,22 +229,22 @@ public partial class MainWindow
                 var disk = await storage.SaveAsync(snapshot);
                 buffer.AcceptSave(snapshot, disk); count++;
             }
-            if (_folderResult is not null && count > 0) FolderSummary.ToolTip = Lang.Get("folder_saved_tip");
+            if (_folderResult is not null && count > 0) Status.FolderSummaryToolTip = Lang.Get("folder_saved_tip");
             _editTask = RecompareBuffers(false); await _editTask;
-            StatusLabel.Text = count == 0 ? Lang.Get("status_nothing_to_save") : Lang.Get("status_saved_count", count);
+            Status.Text = count == 0 ? Lang.Get("status_nothing_to_save") : Lang.Get("status_saved_count", count);
             return true;
         }
         catch (Exception ex)
         {
-            StatusLabel.Text = Lang.Get("status_saved_partial", count, Lang.Text(ex.Message));
-            if (!_arguments.Contains("--edit-smoke-test")) MessageBox.Show(this, StatusLabel.Text, Lang.Get("dlg_save_failed_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            Status.Text = Lang.Get("status_saved_partial", count, Lang.Text(ex.Message));
+            if (!_arguments.Contains("--edit-smoke-test")) MessageBox.Show(this, Status.Text, Lang.Get("dlg_save_failed_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
         finally { _saving = false; UpdateEditState(); }
     }
     private async Task<bool> CanLeaveEdits()
     {
-        if (_saving) { StatusLabel.Text = Lang.Get("status_saving_wait"); return false; }
+        if (_saving) { Status.Text = Lang.Get("status_saving_wait"); return false; }
         if (!HasDirtyBuffers && !Hex.IsDirty) return true;
         var choice = MessageBox.Show(this, Hex.IsDirty && !HasDirtyBuffers
                 ? Lang.Get("dlg_unsaved_hex")

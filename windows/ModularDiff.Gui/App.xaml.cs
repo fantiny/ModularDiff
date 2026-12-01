@@ -1,6 +1,8 @@
 using System.IO;
 using System.Windows;
+using Microsoft.Extensions.DependencyInjection;
 using ModularDiff.Core;
+using ModularDiff.Gui.Services;
 
 namespace ModularDiff.Gui;
 
@@ -9,6 +11,11 @@ public partial class App : Application
     /// <summary>Shared plugin catalog: loaded once at startup, used by all windows
     /// (MainWindow instances, MergeWindow) — no per-window duplicate loads.</summary>
     public static PluginCatalog Plugins { get; private set; } = null!;
+
+    /// <summary>The composition root: views ask it for their view models and host services,
+    /// keeping the presentation layer decoupled from WPF.</summary>
+    public static IServiceProvider Services { get; private set; } = null!;
+    private ServiceProvider? _serviceProvider;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -21,6 +28,9 @@ public partial class App : Application
             for (int i = 0; i < args.Length - 1; i++)
                 if (args[i] == "--plugins") { pluginArg = args[i + 1]; break; }
             Plugins = PluginCatalog.Load(pluginArg ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "plugins")));
+
+            _serviceProvider = BuildServices(Plugins);
+            Services = _serviceProvider;
 
             if (args.Length == 1 && args[0] is "--shell-install" or "--shell-uninstall")
             {
@@ -41,13 +51,29 @@ public partial class App : Application
                 merge.Show();
                 return;
             }
-            new MainWindow(args).Show();
+            ActivatorUtilities.CreateInstance<MainWindow>(Services, new object[] { args }).Show();
         }
         catch (Exception ex) { MessageBox.Show(Lang.Text(ex.Message), Lang.Get("startup_error_title")); Shutdown(2); }
     }
 
+    private static ServiceProvider BuildServices(PluginCatalog plugins)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(plugins);
+        services.AddSingleton(new ComparisonEngine(plugins));
+        services.AddSingleton<IDialogService, WpfDialogService>();
+        services.AddSingleton<IUiDispatcher, WpfUiDispatcher>();
+        services.AddSingleton<IWindowService, WpfWindowService>();
+        services.AddTransient<FolderViewModel>();
+        services.AddTransient<StatusBarViewModel>();
+        services.AddTransient<LanguageViewModel>();
+        services.AddTransient<MainViewModel>();
+        return services.BuildServiceProvider();
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        _serviceProvider?.Dispose();
         Plugins?.Dispose();
         base.OnExit(e);
     }

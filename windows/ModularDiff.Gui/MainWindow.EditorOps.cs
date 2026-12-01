@@ -21,7 +21,7 @@ public partial class MainWindow
         var dest = toRight ? RightCode : LeftCode;
         if (source.Buffer is null || dest.Buffer is null || _presentation is null) return;
         var selected = source.SelectedSourceLines();
-        if (selected.Count == 0) { StatusLabel.Text = Lang.Get("status_select_copy_rows"); return; }
+        if (selected.Count == 0) { Status.Text = Lang.Get("status_select_copy_rows"); return; }
 
         try
         {
@@ -47,7 +47,7 @@ public partial class MainWindow
                     destLast = dstCell.LineNumber;
                 }
             }
-            if (destFirst < 0) { StatusLabel.Text = Lang.Get("status_no_dest_selection"); return; }
+            if (destFirst < 0) { Status.Text = Lang.Get("status_no_dest_selection"); return; }
 
             // Build the TextEdit on the destination buffer.
             var firstDoc = dest.Line(destFirst);
@@ -59,7 +59,7 @@ public partial class MainWindow
             _activePane = dest;
             AfterProgrammaticEdit(dest, Lang.Get("status_copied_sel_rows", selected.Count, Lang.Get(toRight ? "side_right" : "side_left")));
         }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_copy_sel_failed", Lang.Text(ex.Message)); }
+        catch (Exception ex) { Status.Text = Lang.Get("status_copy_sel_failed", Lang.Text(ex.Message)); }
     }
 
     // ─── 1b: single-line copy to other side ───
@@ -71,7 +71,7 @@ public partial class MainWindow
         var dest = toRight ? RightCode : LeftCode;
         if (source.Buffer is null || dest.Buffer is null || _presentation is null) return;
         var selected = source.SelectedSourceLines();
-        if (selected.Count == 0) { StatusLabel.Text = Lang.Get("status_place_cursor_line"); return; }
+        if (selected.Count == 0) { Status.Text = Lang.Get("status_place_cursor_line"); return; }
         try
         {
             int srcLine = selected[0];
@@ -84,7 +84,7 @@ public partial class MainWindow
                 .Where(r => (toRight ? r.Left : r.Right)?.LineNumber == srcLine)
                 .Select(r => toRight ? r.Right : r.Left)
                 .FirstOrDefault();
-            if (dstCell is null) { StatusLabel.Text = Lang.Get("status_no_peer_line"); return; }
+            if (dstCell is null) { Status.Text = Lang.Get("status_no_peer_line"); return; }
             var destDoc = dest.Line(dstCell.LineNumber);
             if (destDoc is null) return;
             // 被替换的范围含目标行的行尾符(DocumentLine.Length = Text + Ending),替换文本必须带上
@@ -95,7 +95,7 @@ public partial class MainWindow
             _activePane = dest;
             AfterProgrammaticEdit(dest, Lang.Get("status_copied_one_row"));
         }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_copy_line_failed", Lang.Text(ex.Message)); }
+        catch (Exception ex) { Status.Text = Lang.Get("status_copy_line_failed", Lang.Text(ex.Message)); }
     }
 
     // ─── 1e: Go To line number ───
@@ -103,10 +103,10 @@ public partial class MainWindow
     private void GoToLine()
     {
         var pane = _activePane ?? LeftCode;
-        if (pane.Buffer is null) { StatusLabel.Text = Lang.Get("status_open_file_first"); return; }
+        if (pane.Buffer is null) { Status.Text = Lang.Get("status_open_file_first"); return; }
         string? input = PromptLineNumber(pane.LineCount);
         if (!int.TryParse(input, out int line) || line < 1 || line > pane.LineCount)
-        { if (input is not null) StatusLabel.Text = Lang.Get("status_line_range", pane.LineCount); return; }
+        { if (input is not null) Status.Text = Lang.Get("status_line_range", pane.LineCount); return; }
         pane.Focus();
         pane.SetCaret(pane.Line(line)!.Offset);
         pane.SelectRow(pane.SelectedRow);
@@ -149,21 +149,21 @@ public partial class MainWindow
         if (_bookmarks.TryGetValue(number, out var existing) && existing.Pane == pane && existing.Line == line)
         {
             _bookmarks.Remove(number);
-            StatusLabel.Text = Lang.Get("status_bookmark_cleared", number);
+            Status.Text = Lang.Get("status_bookmark_cleared", number);
         }
         else
         {
             _bookmarks[number] = (pane, line);
-            StatusLabel.Text = Lang.Get("status_bookmark_set", number, pane.Line(line)?.Text ?? "");
+            Status.Text = Lang.Get("status_bookmark_set", number, pane.Line(line)?.Text ?? "");
         }
     }
 
     private void GoToBookmark(int number)
     {
-        if (!_bookmarks.TryGetValue(number, out var mark)) { StatusLabel.Text = Lang.Get("status_bookmark_missing", number); return; }
+        if (!_bookmarks.TryGetValue(number, out var mark)) { Status.Text = Lang.Get("status_bookmark_missing", number); return; }
         mark.Pane.Focus();
         var doc = mark.Pane.Line(mark.Line);
-        if (doc is null) { StatusLabel.Text = Lang.Get("status_bookmark_gone", number); return; }
+        if (doc is null) { Status.Text = Lang.Get("status_bookmark_gone", number); return; }
         mark.Pane.SetCaret(doc.Offset);
         int row = mark.Pane.SelectedRow;
         LeftCode.SelectRow(row); RightCode.SelectRow(row); CodeSelected(row);
@@ -177,7 +177,7 @@ public partial class MainWindow
         int currentRow = pane.SelectedRow;
         if (currentRow < 0 || currentRow >= _presentation.Rows.Count) return;
         int hunkId = _presentation.Rows[currentRow].HunkId;
-        if (hunkId < 0) { StatusLabel.Text = Lang.Get("status_not_in_hunk"); return; }
+        if (hunkId < 0) { Status.Text = Lang.Get("status_not_in_hunk"); return; }
         // DiffHunk.StartRow/EndRow 是展示行空间,而 SelectColumn 需要文档行号 —— 两个坐标系在
         // 出现不成对行(增/删)后即分叉。经该块的行解析真实行号(此前直接传展示行号,选错行后
         // 打字会改错行)。
@@ -186,7 +186,7 @@ public partial class MainWindow
             .Select(r => leftPane ? r.Left : r.Right).OfType<TextCell>().ToList();
         if (cells.Count == 0) return;
         pane.SelectColumn(cells[0].LineNumber, cells[^1].LineNumber, 0, int.MaxValue);
-        StatusLabel.Text = Lang.Get("status_hunk_selected", hunkId + 1, cells.Count);
+        Status.Text = Lang.Get("status_hunk_selected", hunkId + 1, cells.Count);
     }
 
     // File transforms moved to FileTypes plugin (GenericFileTools provider).
@@ -211,7 +211,7 @@ public partial class MainWindow
             TextSplitter.HorizontalAlignment = HorizontalAlignment.Stretch; TextSplitter.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(RightCodeScroll, 2); Grid.SetRow(RightCodeScroll, 2);
             Grid.SetColumn(Overview, 3); Grid.SetRow(Overview, 3);
-            StatusLabel.Text = Lang.Get("status_layout_vertical");
+            Status.Text = Lang.Get("status_layout_vertical");
         }
         else
         {
@@ -226,7 +226,7 @@ public partial class MainWindow
             TextSplitter.VerticalAlignment = VerticalAlignment.Stretch; TextSplitter.HorizontalAlignment = HorizontalAlignment.Center;
             Grid.SetRow(RightCodeScroll, 0); Grid.SetColumn(RightCodeScroll, 2);
             Grid.SetRow(Overview, 0); Grid.SetColumn(Overview, 3);
-            StatusLabel.Text = Lang.Get("status_layout_horizontal");
+            Status.Text = Lang.Get("status_layout_horizontal");
         }
         foreach (UIElement child in grid.Children)
             if (child is not ScrollViewer && child is not GridSplitter && child is not DiffOverview)

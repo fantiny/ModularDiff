@@ -45,7 +45,7 @@ public partial class MainWindow
     private void SaveSessionClick(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(LeftPath.Text) || string.IsNullOrWhiteSpace(RightPath.Text))
-        { StatusLabel.Text = Lang.Get("status_session_need_paths"); return; }
+        { Status.Text = Lang.Get("status_session_need_paths"); return; }
         string suggestion = Path.GetFileName(LeftPath.Text.TrimEnd('\\', '/')) + " ↔ " + Path.GetFileName(RightPath.Text.TrimEnd('\\', '/'));
         string? name = PromptSessionName(suggestion);
         if (string.IsNullOrWhiteSpace(name)) return;
@@ -57,17 +57,17 @@ public partial class MainWindow
         SessionStore.Save(_sessions);
         RefreshSessionLists();
         SessionBox.SelectedItem = name;
-        StatusLabel.Text = Lang.Get("status_session_saved", name);
+        Status.Text = Lang.Get("status_session_saved", name);
     }
 
     private void DeleteSessionClick(object sender, RoutedEventArgs e)
     {
         // The first item is the caption, not a session.
-        if (SessionBox.SelectedIndex <= 0 || SessionBox.SelectedItem is not string name) { StatusLabel.Text = Lang.Get("status_session_pick_delete"); return; }
+        if (SessionBox.SelectedIndex <= 0 || SessionBox.SelectedItem is not string name) { Status.Text = Lang.Get("status_session_pick_delete"); return; }
         _sessions = _sessions.RemoveNamed(name);
         SessionStore.Save(_sessions);
         RefreshSessionLists();
-        StatusLabel.Text = Lang.Get("status_session_deleted", name);
+        Status.Text = Lang.Get("status_session_deleted", name);
     }
 
     private async void SessionSelected(object sender, SelectionChangedEventArgs e)

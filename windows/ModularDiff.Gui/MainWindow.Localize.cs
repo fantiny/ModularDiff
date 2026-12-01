@@ -13,8 +13,6 @@ public partial class MainWindow
     private void LocalizeUI()
     {
         Loc.Apply(this);
-        if (!string.Equals(LangBox.SelectedItem as string, Lang.CurrentName, StringComparison.Ordinal))
-            LangBox.SelectedItem = Lang.CurrentName;   // the language changed through another entry point
         if (_ready)
         {
             RefreshPluginLists();
@@ -50,7 +48,7 @@ public partial class MainWindow
     /// <summary>Recomputes every label derived from the current state, in the active language.</summary>
     private void RefreshDynamicTexts()
     {
-        PluginSummary.Text = Lang.Get("plugins_loaded", _plugins.GetAll<IPlugin>().Count);
+        Status.PluginSummary = Lang.Get("plugins_loaded", _plugins.GetAll<IPlugin>().Count);
         UpdateFolderSummary();
         RefreshSessionTabTexts();
         UpdateTextHeaders(_textFile);
@@ -61,10 +59,10 @@ public partial class MainWindow
         UpdateFileStats();
         if (_activeSession is { IsBlank: true })
         {
-            TextEmptyMessage.Text = Lang.Get("blank_tab_hint");
-            StatusLabel.Text = Lang.Get("status_blank_tab");
+            Status.EmptyMessage = Lang.Get("blank_tab_hint");
+            Status.Text = Lang.Get("status_blank_tab");
         }
-        else if (_fileResult is null && _folderResult is null && !_busy) StatusLabel.Text = Lang.Get("status_initial");
+        else if (_fileResult is null && _folderResult is null && !_busy) Status.Text = Lang.Get("status_initial");
         RefreshExplorerSettings();
     }
 
@@ -73,7 +71,7 @@ public partial class MainWindow
     {
         // Both counts come from the view model's tree. The result the window was handed is the root wave alone
         // while a scan runs, and it counts the folder entries too: the total would sit below the visible count.
-        FolderSummary.Text = Folder.Tree is null ? ""
+        Status.FolderSummary = Folder.Tree is null ? ""
             : Lang.Get("folder_visible_summary", Folder.VisibleFiles, Folder.TotalFiles);
     }
 }

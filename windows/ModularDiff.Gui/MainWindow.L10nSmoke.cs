@@ -28,7 +28,7 @@ public partial class MainWindow
     /// not a localization gap.</summary>
     private IEnumerable<(string Where, string Text)> ChromeTexts()
     {
-        var data = new HashSet<object> { StatusLabel, HunkLabel, LeftFileTitle, RightFileTitle, LeftPath, RightPath, FindBox, ReplaceBox, FolderSearch, UnimportantBox, SessionBox, RecentBox };
+        var data = new HashSet<object> { Status.Text, Status.Hunk, LeftFileTitle, RightFileTitle, LeftPath, RightPath, FindBox, ReplaceBox, FolderSearch, UnimportantBox, SessionBox, RecentBox };
         var pending = new Stack<DependencyObject>();
         pending.Push(this);
         while (pending.TryPop(out var current))
@@ -85,9 +85,9 @@ public partial class MainWindow
                         throw new InvalidOperationException("The plugin counter did not follow the switch to English.");
                     // The blank tab this smoke runs on is blank on every side: no stale title, status or hint of the previous tab.
                     if (_activeSession is { IsBlank: true }
-                        && (StatusLabel.Text != Lang.Get("status_blank_tab") || LeftFileTitle.Text.Length > 0 || RightFileTitle.Text.Length > 0
-                            || TextEmptyMessage.Text != Lang.Get("blank_tab_hint")))
-                        throw new InvalidOperationException($"A blank tab must be blank on every side; status='{StatusLabel.Text}', title='{LeftFileTitle.Text}', hint='{TextEmptyMessage.Text}'.");
+                        && (Status.Text != Lang.Get("status_blank_tab") || LeftFileTitle.Text.Length > 0 || RightFileTitle.Text.Length > 0
+                            || Status.EmptyMessage != Lang.Get("blank_tab_hint")))
+                        throw new InvalidOperationException($"A blank tab must be blank on every side; status='{Status.Text}', title='{LeftFileTitle.Text}', hint='{Status.EmptyMessage}'.");
                 }
                 else if (code.StartsWith("zh-TW", StringComparison.OrdinalIgnoreCase))
                 {
@@ -168,12 +168,12 @@ public partial class MainWindow
             await CloseAllTabs();
             LeftPath.Text = Path.GetFullPath(Arg("--left")!); RightPath.Text = Path.GetFullPath(Arg("--right")!);
             await CommitPathBarAsync();
-            if (_textSessions.Count != 1 || _activeSession is not { IsBlank: false } || _fileResult is null || TextView.Visibility != Visibility.Visible)
+            if (_textSessions.Count != 1 || _activeSession is not { IsBlank: false } || _fileResult is null || !ViewModel.IsTextView)
                 throw new InvalidOperationException("Without a folder comparison, a file pair typed into the path bar must load into the active blank tab.");
             string samples = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Arg("--left")!))!, ".."));
             LeftPath.Text = Path.Combine(samples, "left"); RightPath.Text = Path.Combine(samples, "right");
             await CommitPathBarAsync();
-            if (_folderResult is null || FolderView.Visibility != Visibility.Visible)
+            if (_folderResult is null || !ViewModel.IsFolderView)
                 throw new InvalidOperationException("Two folders typed into the path bar must start a folder comparison.");
         }
         await CloseAllTabs();   // leaves one active blank tab, as after "close all tabs" in the UI
@@ -186,9 +186,9 @@ public partial class MainWindow
         // extra tab) and the Folder tab keeps its comparison. A root compare used to wipe it.
         LeftPath.Text = left; RightPath.Text = right;
         await CommitPathBarAsync();
-        if (_textSessions.Count != tabs || _activeSession is not { IsBlank: false } || _textFile is null || TextView.Visibility != Visibility.Visible)
+        if (_textSessions.Count != tabs || _activeSession is not { IsBlank: false } || _textFile is null || !ViewModel.IsTextView)
             throw new InvalidOperationException($"A file pair typed into the path bar must load into the active blank tab (tabs {_textSessions.Count} → expected {tabs}, "
-                + $"blank={_activeSession?.IsBlank}, file={_textFile is not null}, textView={TextView.Visibility}, status='{StatusLabel.Text}').");
+                + $"blank={_activeSession?.IsBlank}, file={_textFile is not null}, textView={TextView.Visibility}, status='{Status.Text}').");
         if (_folderResult is null || _tree is null || LeftFolders.Rows.Count == 0)
             throw new InvalidOperationException("Comparing a file pair from the path bar must not wipe the folder comparison.");
 

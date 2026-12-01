@@ -28,11 +28,16 @@ public partial class MainWindow : Window
     private bool _folderResultFinal;
     private ComparisonRequest? _rootRequest;
     private FolderTree? _tree;
-    /// <summary>The folder view's state and commands — what is shown, what is filtered out, what each
-    /// side has selected — kept apart from this window (FolderViewModel); the controls bind to it.
-    /// This window only does what needs one: it hands over trees, draws the status line, and opens
-    /// what the view asks for.</summary>
-    public FolderViewModel Folder { get; } = new();
+    /// <summary>The window's state and commands, kept apart from the window (MainViewModel): the XAML
+    /// binds to it, and this window contributes what only a window can — dialogs, focus, scrolling,
+    /// the life of its controls.</summary>
+    private MainViewModel ViewModel { get; }
+    /// <summary>The folder view's state and commands; the lists bind to it. A short name: the window's
+    /// code and the smokes read it on every other line.</summary>
+    private FolderViewModel Folder => ViewModel.Folder;
+    /// <summary>Every line of text the window shows about its state.</summary>
+    private StatusBarViewModel Status => ViewModel.Status;
+    private readonly IWindowService _windows;
     /// <summary>The folder view's rows on screen: the view model's list, under the name the window reads it by.</summary>
     private IReadOnlyList<FolderNode> FolderRows => Folder.Rows;
     private FolderNode? _currentNode;
@@ -66,20 +71,21 @@ public partial class MainWindow : Window
         }, (handler, value));
     }
 
-    public MainWindow(string[] arguments)
+    public MainWindow(string[] arguments, MainViewModel viewModel, IWindowService windows)
     {
         _arguments = arguments;
+        ViewModel = viewModel;
+        _windows = windows;
         InitializeComponent();
+        DataContext = viewModel;   // the XAML binds to the view model from here on
         int cascade = Interlocked.Increment(ref _windowCount) - 1;   // 新窗口级联偏移，避免完全叠加难发现
         Left = 70 + (cascade % 12) * 36; Top = 46 + (cascade % 12) * 30;
         _plugins = App.Plugins;
         Lang.Changed += LocalizeUI;   // shared catalog; every later switch re-applies the whole window
-        Closed += (_, _) => { Lang.Changed -= LocalizeUI; _comparisonCancellation?.Cancel(); _detailCancellation?.Cancel(); };
+        Closed += (_, _) => { Lang.Changed -= LocalizeUI; ViewModel.Dispose(); _comparisonCancellation?.Cancel(); _detailCancellation?.Cancel(); };
         ReportDeclarativeFileIssues();
         _engine = new(_plugins);
         _session = new(_plugins);
-        LangBox.ItemsSource = Lang.Available;
-        LangBox.SelectedItem = Lang.CurrentName;
         AlgorithmBox.ItemsSource = _plugins.GetAll<IDiffAlgorithm>();
         AlgorithmBox.SelectedItem = _plugins.GetAll<IDiffAlgorithm>().FirstOrDefault(p => p.Id == "myers");
         ModuleBox.ItemsSource = new[] { new ModuleChoice(null, Lang.Get("module_auto")) }.Concat(_plugins.GetAll<IComparisonModule>().Select(p => new ModuleChoice(p.Id, p.DisplayName))).ToArray();
@@ -88,7 +94,7 @@ public partial class MainWindow : Window
         PresentationBox.SelectedItem = _plugins.GetAll<ITextPresentation>().FirstOrDefault(p => p.Id == "side-by-side") ?? _plugins.GetAll<ITextPresentation>().FirstOrDefault();
         FormatBox.ItemsSource = _plugins.GetAll<IResultFormatter>(); FormatBox.SelectedIndex = 0;
         LeftPath.Text = Arg("--left") ?? ""; RightPath.Text = Arg("--right") ?? "";
-        PluginSummary.Text = Lang.Get("plugins_loaded", _plugins.GetAll<IPlugin>().Count);
+        Status.PluginSummary = Lang.Get("plugins_loaded", _plugins.GetAll<IPlugin>().Count);
         LeftCode.ViewChanged += CodeScrolled; RightCode.ViewChanged += CodeScrolled;
         LeftCode.RowSelected += index => CodeSelected(index, LeftCode);
         RightCode.RowSelected += index => CodeSelected(index, RightCode);
@@ -98,7 +104,7 @@ public partial class MainWindow : Window
         LeftCode.ShowEndings = RightCode.ShowEndings = false;
         if (_plugins.Diagnostics.Count > 0)
         {
-            StatusLabel.Text = Lang.Get("status_plugins_failed", string.Join(" | ", _plugins.Diagnostics));
+            Status.Text = Lang.Get("status_plugins_failed", string.Join(" | ", _plugins.Diagnostics));
             CompareButton.IsEnabled = false;
         }
         LeftPath.TextChanged += (_, _) => UpdatePathBoxTips();
@@ -121,13 +127,13 @@ public partial class MainWindow : Window
         else if (arguments.Contains("--auto-compare")) Loaded += async (_, _) =>
         {
             try { await CompareAndTrackSession(); }
-            catch (Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "md-crash.log"), ex.ToString()); StatusLabel.Text = Lang.Get("status_auto_compare_failed", Lang.Text(ex.Message)); }
+            catch (Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "md-crash.log"), ex.ToString()); Status.Text = Lang.Get("status_auto_compare_failed", Lang.Text(ex.Message)); }
         };
         if (arguments.Contains("--wrap")) WrapToggle.IsChecked = true;
     }
     private string? Arg(string name) { int i = Array.IndexOf(_arguments, name); return i >= 0 && i + 1 < _arguments.Length ? _arguments[i + 1] : null; }
-    private void NewWindowClick(object sender, RoutedEventArgs e) => new MainWindow([]).Show();
-    private void MergeWindowClick(object sender, RoutedEventArgs e) => new MergeWindow().Show();
+    private void NewWindowClick(object sender, RoutedEventArgs e) => _windows.OpenMainWindow();
+    private void MergeWindowClick(object sender, RoutedEventArgs e) => _windows.OpenMergeTool();
 
     /// <summary>One regex per line; invalid patterns fail the comparison with a clear message.</summary>
     private IReadOnlyList<string>? ParseUnimportantPatterns()
@@ -222,7 +228,7 @@ public partial class MainWindow : Window
     /// once on the offending box (a status line at the bottom of the window is easy to miss).</summary>
     private void ShowPathError(TextBox box, string reason)
     {
-        StatusLabel.Text = reason;
+        Status.Text = reason;
         var hint = new ToolTip { Content = reason, PlacementTarget = box, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, StaysOpen = true };
         box.ToolTip = hint;
         box.Focus(); box.SelectAll();
@@ -283,8 +289,8 @@ public partial class MainWindow : Window
         Folder.Show(null);   // no tree, no rows, no selection until the first one arrives
         LeftCode.SetRows([]); RightCode.SetRows([]); Overview.SetPresentation(null);
         HexHost.Visibility = Visibility.Collapsed; PictureHost.Visibility = Visibility.Collapsed;
-        FolderView.Visibility = Visibility.Visible; TextView.Visibility = Visibility.Collapsed;
-        ActivityLabel.Text = Lang.Get("activity_comparing");
+        ViewModel.IsTextView = false;
+        Status.Activity = Lang.Get("activity_comparing");
         StartFolderUiTimer();
         try
         {
@@ -318,12 +324,12 @@ public partial class MainWindow : Window
             LeftPath.Text = request.LeftPath;
             RightPath.Text = request.RightPath;
         }
-        catch (OperationCanceledException) { StatusLabel.Text = Lang.Get("status_cancelled"); }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_compare_failed_msg", Lang.Text(ex.Message)); }
+        catch (OperationCanceledException) { Status.Text = Lang.Get("status_cancelled"); }
+        catch (Exception ex) { Status.Text = Lang.Get("status_compare_failed_msg", Lang.Text(ex.Message)); }
         finally
         {
             StopFolderUiTimer();
-            _busy = false; CompareButton.IsEnabled = _plugins.Diagnostics.Count == 0; CancelButton.IsEnabled = false; ActivityLabel.Text = Lang.Get("activity_ready");
+            _busy = false; CompareButton.IsEnabled = _plugins.Diagnostics.Count == 0; CancelButton.IsEnabled = false; Status.Activity = Lang.Get("activity_ready");
         }
     }
 
@@ -404,8 +410,8 @@ public partial class MainWindow : Window
     private void FlushFolderUi(bool force)
     {
         if (!_folderUiDirty && !force && _folderAdds.IsEmpty && _folderUpdates.IsEmpty) return;
-        if (_folderProgressStatus.Length > 0) StatusLabel.Text = _folderProgressStatus;
-        if (_folderProgressActivity.Length > 0) ActivityLabel.Text = _folderProgressActivity;
+        if (_folderProgressStatus.Length > 0) Status.Text = _folderProgressStatus;
+        if (_folderProgressActivity.Length > 0) Status.Activity = _folderProgressActivity;
 
         if (_tree is null || _folderResult is null)
         {
@@ -452,20 +458,20 @@ public partial class MainWindow : Window
     /// Cleared on the folder tab so directory view does not keep the last file's stats/hunks.</summary>
     private void UpdateFileStats()
     {
-        if (TextView.Visibility != Visibility.Visible || _leftBuffer is null || _rightBuffer is null)
+        if (!ViewModel.IsTextView || _leftBuffer is null || _rightBuffer is null)
         {
-            FileStatsLabel.Text = "";
+            Status.FileStats = "";
             return;
         }
         static string Describe(IEditBuffer buffer) =>
             Lang.Get("file_stats_lines", DocumentLines.Parse(buffer.Text).Count.ToString("N0"), buffer.Snapshot().Encoding.Name, buffer.NewLine == "\r\n" ? "CRLF" : buffer.NewLine == "\r" ? "CR" : "LF");
-        FileStatsLabel.Text = Lang.Get("file_stats", Describe(_leftBuffer), Describe(_rightBuffer));
+        Status.FileStats = Lang.Get("file_stats", Describe(_leftBuffer), Describe(_rightBuffer));
     }
 
     private void UpdateSummary()
     {
         int files, equal, different, errors, pending;
-        if (TextView.Visibility == Visibility.Visible)
+        if (ViewModel.IsTextView)
         {
             if (_fileResult is not { } fileResult) return;
             files = fileResult.Files.Count(f => !f.IsDirectory);
@@ -481,7 +487,7 @@ public partial class MainWindow : Window
             (files, equal, different, errors, pending) = tree.Summarize();
         }
         else return;
-        StatusLabel.Text = Lang.Get("status_summary", files, equal, different, errors)
+        Status.Text = Lang.Get("status_summary", files, equal, different, errors)
             + (pending > 0 ? Lang.Get("status_pending_suffix", pending) : "");
     }
     private void CancelClick(object sender, RoutedEventArgs e) { _syncCancellation?.Cancel(); _comparisonCancellation?.Cancel(); _detailCancellation?.Cancel(); }
@@ -510,8 +516,7 @@ public partial class MainWindow : Window
             foreach (var session in _textSessions)
                 if (session.TabButton is not null) session.TabButton.IsChecked = false;
         }
-        FolderView.Visibility = text ? Visibility.Collapsed : Visibility.Visible;
-        TextView.Visibility = text ? Visibility.Visible : Visibility.Collapsed;
+        ViewModel.IsTextView = text;
         SyncViewChrome();
     }
 
@@ -520,13 +525,13 @@ public partial class MainWindow : Window
     /// must restore directory roots and clear file-only indicators.</summary>
     private void SyncViewChrome()
     {
-        bool text = TextView.Visibility == Visibility.Visible;
+        bool text = ViewModel.IsTextView;
         if (!text)
         {
             FolderTab.IsChecked = true;
             RestoreFolderPathBar();
-            HunkLabel.Text = "";
-            FileStatsLabel.Text = "";
+            Status.Hunk = "";
+            Status.FileStats = "";
         }
         OpenButton.IsEnabled = !text && _folderResult is not null;
         PreviousFileButton.IsEnabled = NextFileButton.IsEnabled = text && _folderResult is not null;
@@ -546,7 +551,7 @@ public partial class MainWindow : Window
         LeftFolders.SetRows(Folder.Rows); RightFolders.SetRows(Folder.Rows);
         UpdateFolderSummary();
         if (Folder.FilterError is not null)
-            StatusLabel.Text = Lang.Text(Folder.FilterError);
+            Status.Text = Lang.Text(Folder.FilterError);
     }
     /// <summary>A changed filter starts a new result at the top; the rows changing for other
     /// reasons (a scan, a folder opened) must not pull the user back up.</summary>
@@ -560,16 +565,16 @@ public partial class MainWindow : Window
         // The status line belongs to the view on screen. Folder selection also changes while a text
         // tab is active (grids re-bound on a language switch, refreshes); that must not replace the
         // text tab's status with a folder row description.
-        if (FolderView.Visibility == Visibility.Visible) UpdateFolderSelectionStatus();
+        if (ViewModel.IsFolderView) UpdateFolderSelectionStatus();
     }
 
     private void UpdateFolderSelectionStatus()
     {
         FolderNode? left = Folder.Left.Primary, right = Folder.Right.Primary;
         if (FolderOpenPlan.IsCrossPair(left, right))
-            StatusLabel.Text = Lang.Get("status_will_compare", left!.Name, right!.Name);
+            Status.Text = Lang.Get("status_will_compare", left!.Name, right!.Name);
         else if (left is FolderNode node || right is FolderNode)
-            StatusLabel.Text = (left ?? right)!.Description;
+            Status.Text = (left ?? right)!.Description;
     }
 
     private void FolderScrolled(object sender, ScrollChangedEventArgs e)
@@ -637,8 +642,8 @@ public partial class MainWindow : Window
         _currentNode = sourceNode; _textFile = null; _fileResult = null; _presentation = null;
         LeftCode.SetRows([]); RightCode.SetRows([]); Overview.SetPresentation(null);
         HexHost.Visibility = Visibility.Collapsed; PictureHost.Visibility = Visibility.Collapsed;
-        TextEmptyMessage.Text = Lang.Get("text_loading"); TextEmptyState.Visibility = Visibility.Visible;
-        CancelButton.IsEnabled = true; ActivityLabel.Text = Lang.Get("activity_loading_file");
+        Status.EmptyMessage = Lang.Get("text_loading"); TextEmptyState.Visibility = Visibility.Visible;
+        CancelButton.IsEnabled = true; Status.Activity = Lang.Get("activity_loading_file");
         string? empty = null;
         bool loaded = false, superseded = false;
         try
@@ -680,17 +685,17 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
-            if (ReferenceEquals(_detailCancellation, cancellation)) TextEmptyMessage.Text = Lang.Get("load_cancelled");
+            if (ReferenceEquals(_detailCancellation, cancellation)) Status.EmptyMessage = Lang.Get("load_cancelled");
         }
         catch (Exception ex)
         {
-            if (!token.IsCancellationRequested) { TextEmptyMessage.Text = Lang.Get("status_load_file_failed", Lang.Text(ex.Message)); StatusLabel.Text = TextEmptyMessage.Text; }
+            if (!token.IsCancellationRequested) { Status.EmptyMessage = Lang.Get("status_load_file_failed", Lang.Text(ex.Message)); Status.Text = Status.EmptyMessage; }
         }
         finally
         {
             superseded = !ReferenceEquals(_detailCancellation, cancellation) && token.IsCancellationRequested;
             if (empty is not null) try { File.Delete(empty); } catch (IOException) { }
-            if (ReferenceEquals(_detailCancellation, cancellation)) { _detailCancellation = null; CancelButton.IsEnabled = false; ActivityLabel.Text = Lang.Get("activity_ready"); }
+            if (ReferenceEquals(_detailCancellation, cancellation)) { _detailCancellation = null; CancelButton.IsEnabled = false; Status.Activity = Lang.Get("activity_ready"); }
             cancellation.Dispose();
         }
         // A failed load must not leave the tab that was on screen blank: put its content back; the
@@ -698,9 +703,9 @@ public partial class MainWindow : Window
         // owns the panes now.)
         if (!loaded && !superseded && previous is not null && ReferenceEquals(previous, _activeSession))
         {
-            string reason = StatusLabel.Text;
+            string reason = Status.Text;
             await RestoreSessionStateAsync(previous);
-            StatusLabel.Text = reason;
+            Status.Text = reason;
         }
         return loaded;
     }
@@ -722,23 +727,23 @@ public partial class MainWindow : Window
     /// file; plugin notes are routed through Lang.Text so they follow the UI language.</summary>
     private void RefreshFileMessages()
     {
-        if (_textFile is not { } file) { DetailLabel.Text = ""; TextEmptyMessage.Text = ""; return; }
-        TextEmptyMessage.Text = file.Status == FileStatus.Error ? (file.Note is { } error ? Lang.Text(error) : Lang.Get("file_read_error"))
+        if (_textFile is not { } file) { Status.Detail = ""; Status.EmptyMessage = ""; return; }
+        Status.EmptyMessage = file.Status == FileStatus.Error ? (file.Note is { } error ? Lang.Text(error) : Lang.Get("file_read_error"))
             : file.IsBinary ? Lang.Get("binary_no_text", file.Note is { } note ? Lang.Text(note) : "")
             : Lang.Get("empty_file");
-        DetailLabel.Text = (file.IsApproximate ? Lang.Get("approx_align_prefix") : "")
+        Status.Detail = (file.IsApproximate ? Lang.Get("approx_align_prefix") : "")
             + (file.Note is { } detail ? Lang.Text(detail) : Lang.Get("detail_nav_hint"));
     }
     /// <summary>The difference counter left of the status message, for text, hex and picture views alike.</summary>
     private void RefreshHunkLabel()
     {
         if (_presentation is { } presentation)
-            HunkLabel.Text = _currentHunk >= 0 && _currentHunk < presentation.Hunks.Count
+            Status.Hunk = _currentHunk >= 0 && _currentHunk < presentation.Hunks.Count
                 ? Lang.Get("hunks_index", _currentHunk + 1, presentation.Hunks.Count)
                 : Lang.Get("hunks_count", presentation.Hunks.Count);
-        else if (PictureHost.Visibility == Visibility.Visible && _textFile?.Note is { } pictureNote) HunkLabel.Text = Lang.Text(pictureNote);
-        else if (HexHost.Visibility == Visibility.Visible && _textFile?.BinaryDiffs is { } diffs) HunkLabel.Text = Lang.Get("byte_diffs", diffs.Count);
-        else HunkLabel.Text = "";
+        else if (PictureHost.Visibility == Visibility.Visible && _textFile?.Note is { } pictureNote) Status.Hunk = Lang.Text(pictureNote);
+        else if (HexHost.Visibility == Visibility.Visible && _textFile?.BinaryDiffs is { } diffs) Status.Hunk = Lang.Get("byte_diffs", diffs.Count);
+        else Status.Hunk = "";
     }
     private static readonly HashSet<string> PictureExtensions = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".bmp", ".gif" };
 
@@ -817,7 +822,7 @@ public partial class MainWindow : Window
             HexHost.Visibility = Visibility.Visible;
             if (file.BinaryDiffs!.Count > 0)
                 Hex.SetVerticalOffset(Math.Max(0, file.BinaryDiffs[0].Offset / 16 * Hex.RowHeight - 120));
-            StatusLabel.Text = Lang.Get("status_hex_mode");
+            Status.Text = Lang.Get("status_hex_mode");
             // Patch export and offset navigation via the hex view.
             Hex.MouseRightButtonUp -= HexContextMenu;
             Hex.MouseRightButtonUp += HexContextMenu;
@@ -826,7 +831,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             HexHost.Visibility = Visibility.Collapsed;
-            StatusLabel.Text = Lang.Get("status_hex_load_failed", Lang.Text(ex.Message));
+            Status.Text = Lang.Get("status_hex_load_failed", Lang.Text(ex.Message));
         }
     }
 
@@ -838,8 +843,8 @@ public partial class MainWindow : Window
         {
             var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "Text report|*.txt", FileName = "binary-patch.txt" };
             if (dialog.ShowDialog(this) == true)
-                try { System.IO.File.WriteAllText(dialog.FileName, Hex.ExportPatch()); StatusLabel.Text = Lang.Get("status_report_saved", dialog.FileName); }
-                catch (Exception ex) { StatusLabel.Text = Lang.Get("status_export_failed", Lang.Text(ex.Message)); }
+                try { System.IO.File.WriteAllText(dialog.FileName, Hex.ExportPatch()); Status.Text = Lang.Get("status_report_saved", dialog.FileName); }
+                catch (Exception ex) { Status.Text = Lang.Get("status_export_failed", Lang.Text(ex.Message)); }
         };
         menu.Items.Add(export);
         var goTo = new MenuItem { Header = Lang.Get("hex_goto_offset") };
@@ -859,7 +864,7 @@ public partial class MainWindow : Window
             Hex.GoToOffset(hexOffset);
         else if (long.TryParse(input, out long decOffset))
             Hex.GoToOffset(decOffset);
-        else StatusLabel.Text = Lang.Get("status_bad_offset");
+        else Status.Text = Lang.Get("status_bad_offset");
     }
 
     /// <summary>Pictures render side by side; when dimensions match, differing pixels are
@@ -881,12 +886,12 @@ public partial class MainWindow : Window
             }
             HexHost.Visibility = Visibility.Collapsed;
             PictureHost.Visibility = Visibility.Visible;
-            StatusLabel.Text = Lang.Get("status_picture_mode");
+            Status.Text = Lang.Get("status_picture_mode");
         }
         catch (Exception ex)
         {
             PictureHost.Visibility = Visibility.Collapsed;
-            StatusLabel.Text = Lang.Get("status_picture_failed", Lang.Text(ex.Message));
+            Status.Text = Lang.Get("status_picture_failed", Lang.Text(ex.Message));
         }
     }
 
@@ -927,7 +932,7 @@ public partial class MainWindow : Window
     private async void TextFilterChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready || _textFile is null) return;
-        try { await RebuildPresentation(); } catch (Exception ex) { StatusLabel.Text = Lang.Text(ex.Message); }
+        try { await RebuildPresentation(); } catch (Exception ex) { Status.Text = Lang.Text(ex.Message); }
     }
     private void CodeScrolled(DiffPane source)
     {
@@ -952,7 +957,7 @@ public partial class MainWindow : Window
         if (_presentation is not null && index >= 0 && index < _presentation.Rows.Count)
         {
             _currentHunk = _presentation.Rows[index].HunkId;
-            HunkLabel.Text = _currentHunk >= 0 ? Lang.Get("hunks_index", _currentHunk + 1, _presentation.Hunks.Count) : Lang.Get("hunks_count", _presentation.Hunks.Count);
+            Status.Hunk = _currentHunk >= 0 ? Lang.Get("hunks_index", _currentHunk + 1, _presentation.Hunks.Count) : Lang.Get("hunks_count", _presentation.Hunks.Count);
         }
         else _currentHunk = -1;
         UpdateEditState();
@@ -968,7 +973,7 @@ public partial class MainWindow : Window
     private void NextDiff(object sender, RoutedEventArgs e) => NavigateHunk(1);
     private void NavigateHunk(int direction)
     {
-        if (FolderView.Visibility == Visibility.Visible)
+        if (ViewModel.IsFolderView)
         {
             var changed = FolderRows.Where(n => !n.IsDirectory && n.Status != FileStatus.Equal).ToArray();
             if (changed.Length == 0) return;
@@ -993,14 +998,6 @@ public partial class MainWindow : Window
         await OpenNode(node);
     }
 
-    private void LangBoxSelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        // The dropdown selects a language explicitly. Select applies it and remembers the choice
-        // for the next launch; LocalizeUI is invoked by Lang.Changed.
-        if (LangBox.SelectedItem is string name && !string.Equals(name, Lang.CurrentName, StringComparison.Ordinal))
-            Lang.Select(name);
-    }
-
     /// <summary>Surfaces grammar/theme/language file load errors to the user instead of silently
     /// skipping them — each engine reports file, line, column so problems are immediately fixable.</summary>
     private void ReportDeclarativeFileIssues()
@@ -1016,7 +1013,7 @@ public partial class MainWindow : Window
         if (issues.Count > 0)
         {
             string joined = string.Join("\n  ", issues);
-            StatusLabel.Text = Lang.Get("status_declarative_failed", issues.Count);
+            Status.Text = Lang.Get("status_declarative_failed", issues.Count);
             MessageBox.Show(this, Lang.Get("dlg_declarative_body", joined), Lang.Get("dlg_declarative_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -1027,7 +1024,7 @@ public partial class MainWindow : Window
         ThemeToggle.Content = ModularDiff.Gui.Controls.Theme.CurrentName == "Dark" ? "\uE708" : "\uE706";
         Background = ModularDiff.Gui.Controls.Theme.WindowBackground;
         LeftCode.InvalidateVisual(); RightCode.InvalidateVisual();
-        StatusLabel.Text = ModularDiff.Gui.Controls.Theme.CurrentName == "Dark"
+        Status.Text = ModularDiff.Gui.Controls.Theme.CurrentName == "Dark"
             ? Lang.Get("status_dark_on")
             : Lang.Get("status_dark_off");
     }
@@ -1054,9 +1051,9 @@ public partial class MainWindow : Window
         {
             int index = (selected + step + count) % count; var row = _presentation.Rows[index];
             if (row.Left?.Text.Contains(FindBox.Text, StringComparison.OrdinalIgnoreCase) == true || row.Right?.Text.Contains(FindBox.Text, StringComparison.OrdinalIgnoreCase) == true)
-            { LeftCode.SelectRow(index); RightCode.SelectRow(index); CodeSelected(index); StatusLabel.Text = Lang.Get("status_found_query", FindBox.Text); return; }
+            { LeftCode.SelectRow(index); RightCode.SelectRow(index); CodeSelected(index); Status.Text = Lang.Get("status_found_query", FindBox.Text); return; }
         }
-        StatusLabel.Text = Lang.Get("status_not_found_query", FindBox.Text);
+        Status.Text = Lang.Get("status_not_found_query", FindBox.Text);
     }
 
     private void ReplaceToggleChanged(object sender, RoutedEventArgs e)
@@ -1074,25 +1071,25 @@ public partial class MainWindow : Window
     private async Task ReplaceNext()
     {
         var pane = _activePane ?? LeftCode;
-        if (pane.Buffer is null) { StatusLabel.Text = Lang.Get("status_readonly_file"); return; }
-        if (FindBox.Text.Length == 0) { StatusLabel.Text = Lang.Get("status_enter_find"); return; }
+        if (pane.Buffer is null) { Status.Text = Lang.Get("status_readonly_file"); return; }
+        if (FindBox.Text.Length == 0) { Status.Text = Lang.Get("status_enter_find"); return; }
         string text = pane.Buffer.Text;
         int from = Math.Min(Math.Max(pane.CaretOffset, 0), text.Length);
         int index = text.IndexOf(FindBox.Text, from, StringComparison.OrdinalIgnoreCase);
         if (index < 0) index = text.IndexOf(FindBox.Text, StringComparison.OrdinalIgnoreCase);
-        if (index < 0) { StatusLabel.Text = Lang.Get("status_not_found_query", FindBox.Text); return; }
+        if (index < 0) { Status.Text = Lang.Get("status_not_found_query", FindBox.Text); return; }
         pane.Focus();
         pane.SetCaret(index, false, false);
         pane.SetCaret(index + FindBox.Text.Length, true, false);
         pane.ReplaceSelection(ReplaceBox.Text, "Replace");
         await _editTask;
-        StatusLabel.Text = Lang.Get("status_replaced_one", FindBox.Text, ReplaceBox.Text);
+        Status.Text = Lang.Get("status_replaced_one", FindBox.Text, ReplaceBox.Text);
     }
     private async void ReplaceAllClick(object sender, RoutedEventArgs e)
     {
         var pane = _activePane ?? LeftCode;
-        if (pane.Buffer is null) { StatusLabel.Text = Lang.Get("status_readonly_file"); return; }
-        if (FindBox.Text.Length == 0) { StatusLabel.Text = Lang.Get("status_enter_find"); return; }
+        if (pane.Buffer is null) { Status.Text = Lang.Get("status_readonly_file"); return; }
+        if (FindBox.Text.Length == 0) { Status.Text = Lang.Get("status_enter_find"); return; }
         string text = pane.Buffer.Text;
         var builder = new StringBuilder(text.Length);
         int at = 0, count = 0;
@@ -1104,7 +1101,7 @@ public partial class MainWindow : Window
             at = found + FindBox.Text.Length;
             count++;
         }
-        if (count == 0) { StatusLabel.Text = Lang.Get("status_not_found_query", FindBox.Text); return; }
+        if (count == 0) { Status.Text = Lang.Get("status_not_found_query", FindBox.Text); return; }
         pane.Buffer.Apply(new Contracts.TextEdit(0, text.Length, builder.ToString(), Lang.Get("edit_desc_replace_all", count)));
         AfterProgrammaticEdit(pane, Lang.Get("status_replaced_n", count, FindBox.Text, ReplaceBox.Text));
         await _editTask;
@@ -1117,8 +1114,8 @@ public partial class MainWindow : Window
             if (e.Key == Key.S && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
             {
                 e.Handled = true;
-                if (Hex.IsDirty && !Hex.Save()) StatusLabel.Text = Lang.Get("status_hex_save_failed");
-                else if (Hex.IsDirty) StatusLabel.Text = Lang.Get("status_hex_saved");
+                if (Hex.IsDirty && !Hex.Save()) Status.Text = Lang.Get("status_hex_save_failed");
+                else if (Hex.IsDirty) Status.Text = Lang.Get("status_hex_saved");
                 return;
             }
             if (e.Key == Key.G && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
@@ -1133,13 +1130,13 @@ public partial class MainWindow : Window
         if (e.Key == Key.F5)
         {
             e.Handled = true;
-            if (TextView.Visibility == Visibility.Visible && _folderResult is not null && _currentNode is not null) await OpenNode(_currentNode);
+            if (ViewModel.IsTextView && _folderResult is not null && _currentNode is not null) await OpenNode(_currentNode);
             else await CompareAsync();
         }
         else if (e.Key == Key.F7) { e.Handled = true; NavigateHunk(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1); }
         else if (e.Key == Key.F && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-        { e.Handled = true; if (TextView.Visibility == Visibility.Visible) { FindBox.Focus(); FindBox.SelectAll(); } else { FolderSearch.Focus(); FolderSearch.SelectAll(); } }
-        else if (e.Key == Key.F3) { e.Handled = true; if (TextView.Visibility == Visibility.Visible) await FindNext(); }
+        { e.Handled = true; if (ViewModel.IsTextView) { FindBox.Focus(); FindBox.SelectAll(); } else { FolderSearch.Focus(); FolderSearch.SelectAll(); } }
+        else if (e.Key == Key.F3) { e.Handled = true; if (ViewModel.IsTextView) await FindNext(); }
         else if (e.Key == Key.H && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
         { e.Handled = true; ReplaceToggle.IsChecked = true; ReplaceBox.Focus(); ReplaceBox.SelectAll(); }
         else if (e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
@@ -1147,7 +1144,7 @@ public partial class MainWindow : Window
         else if (e.Key == Key.N && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { e.Handled = true; NewWindowClick(sender, e); }
         else if (e.Key == Key.Escape) { CancelAlignWith(); SettingsToggle.IsChecked = false; CancelClick(sender, e); }
         else if (e.SystemKey == Key.Left && _folderResult is not null) { SetView(false); e.Handled = true; }
-        else if (e.SystemKey is Key.Up or Key.Down && TextView.Visibility == Visibility.Visible) { e.Handled = true; await NavigateFile(e.SystemKey == Key.Up ? -1 : 1); }
+        else if (e.SystemKey is Key.Up or Key.Down && ViewModel.IsTextView) { e.Handled = true; await NavigateFile(e.SystemKey == Key.Up ? -1 : 1); }
     }
     private void WindowDrop(object sender, DragEventArgs e)
     {
@@ -1158,7 +1155,7 @@ public partial class MainWindow : Window
     }
     private async void ExportClick(object sender, RoutedEventArgs e)
     {
-        var result = TextView.Visibility == Visibility.Visible ? _fileResult : _folderResult;
+        var result = ViewModel.IsTextView ? _fileResult : _folderResult;
         if (result is null || FormatBox.SelectedItem is not IResultFormatter formatter) return;
         var dialog = new SaveFileDialog { Filter = $"{Lang.Text(formatter.DisplayName)}|*{formatter.FileExtension}", DefaultExt = formatter.FileExtension, FileName = "comparison" + formatter.FileExtension };
         if (dialog.ShowDialog(this) != true) return;
@@ -1170,9 +1167,9 @@ public partial class MainWindow : Window
                 if (output.Equals(input, comparison) || (Directory.Exists(input) && output.StartsWith(Path.TrimEndingDirectorySeparator(input) + Path.DirectorySeparatorChar, comparison)))
                     throw new InvalidOperationException(Lang.Get("err_export_outside"));
             await using var writer = new StreamWriter(output, false, new UTF8Encoding(false));
-            await formatter.WriteAsync(result, writer); StatusLabel.Text = Lang.Get("status_export_saved", output);
+            await formatter.WriteAsync(result, writer); Status.Text = Lang.Get("status_export_saved", output);
         }
-        catch (Exception ex) { StatusLabel.Text = Lang.Get("status_export_failed", Lang.Text(ex.Message)); }
+        catch (Exception ex) { Status.Text = Lang.Get("status_export_failed", Lang.Text(ex.Message)); }
     }
     private static T? FindChild<T>(DependencyObject parent) where T : DependencyObject
     {
@@ -1192,7 +1189,7 @@ public partial class MainWindow : Window
         {
             if (_plugins.Diagnostics.Count != 0) throw new InvalidOperationException(string.Join("; ", _plugins.Diagnostics));
             await CompareAsync();
-            if (_folderResult is null && _fileResult is null) throw new InvalidOperationException("No comparison result: " + StatusLabel.Text);
+            if (_folderResult is null && _fileResult is null) throw new InvalidOperationException("No comparison result: " + Status.Text);
             string? screenshot = Arg("--screenshot");
             if (_folderResult is not null)
             {
@@ -1233,7 +1230,7 @@ public partial class MainWindow : Window
                 LeftFolders.SelectedItem = node;
                 await OpenNode(node);
                 if (_textFile is null) throw new InvalidOperationException("Opening directory file failed.");
-                if (TextView.Visibility != Visibility.Visible) throw new InvalidOperationException("OpenNode must switch to the text view.");
+                if (!ViewModel.IsTextView) throw new InvalidOperationException("OpenNode must switch to the text view.");
                 if (_textSessions.Count != 1) throw new InvalidOperationException("First folder file open must create exactly one text tab.");
                 string firstLeft = Path.Combine(_folderResult.LeftPath, node.RelativePath);
                 if (!string.Equals(_textSessions[0].LeftPath, firstLeft, StringComparison.OrdinalIgnoreCase))
@@ -1267,7 +1264,7 @@ public partial class MainWindow : Window
                         await ClickRow(RightFolders, node2, clicks: 2);
                         string crossLeft = Path.Combine(_folderResult.LeftPath, node.RelativePath);
                         string crossRight = Path.Combine(_folderResult.RightPath, node2.RelativePath);
-                        await Until(() => TextView.Visibility == Visibility.Visible && _textSessions.Count >= 3
+                        await Until(() => ViewModel.IsTextView && _textSessions.Count >= 3
                             && string.Equals(LeftPath.Text, crossLeft, StringComparison.OrdinalIgnoreCase)
                             && string.Equals(RightPath.Text, crossRight, StringComparison.OrdinalIgnoreCase),
                             "the double-clicked pair to open");
@@ -1284,7 +1281,7 @@ public partial class MainWindow : Window
                 if (!string.Equals(LeftPath.Text, _folderResult.LeftPath, StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(RightPath.Text, _folderResult.RightPath, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Returning to folder view must restore directory roots in the path bar.");
-                if (HunkLabel.Text.Length > 0)
+                if (Status.Hunk.Length > 0)
                     throw new InvalidOperationException("Folder view must clear file hunk status.");
                 if (!OpenButton.IsEnabled || PreviousFileButton.IsEnabled || NextFileButton.IsEnabled)
                     throw new InvalidOperationException("Folder view toolbar enablement is wrong (Open on, Prev/Next off).");

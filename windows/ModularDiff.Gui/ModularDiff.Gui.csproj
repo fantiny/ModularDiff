@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF></PropertyGroup>
+  <ItemGroup><PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" /></ItemGroup>
   <!-- The views. They bind to the presentation layer (view models, application services) and to the
        model; a view model never references this project (ArchitectureGuardTests). -->
   <ItemGroup><ProjectReference Include="../../shared/ModularDiff.Presentation/ModularDiff.Presentation.csproj" /><ProjectReference Include="../../shared/ModularDiff.Core/ModularDiff.Core.csproj" /></ItemGroup>

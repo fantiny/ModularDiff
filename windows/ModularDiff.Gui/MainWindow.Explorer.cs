@@ -28,9 +28,9 @@ public partial class MainWindow
         {
             action();
             _explorerFeedbackKey = messageKey;
-            ExplorerSettingsFeedback.Text = StatusLabel.Text = Lang.Get(messageKey);
+            ExplorerSettingsFeedback.Text = Status.Text = Lang.Get(messageKey);
         }
-        catch (Exception ex) { _explorerFeedbackKey = null; ExplorerSettingsFeedback.Text = StatusLabel.Text = Lang.Get("status_settings_failed", Lang.Text(ex.Message)); }
+        catch (Exception ex) { _explorerFeedbackKey = null; ExplorerSettingsFeedback.Text = Status.Text = Lang.Get("status_settings_failed", Lang.Text(ex.Message)); }
         RefreshExplorerSettings();
     }
     private void ClassicMenuClick(object sender, RoutedEventArgs e) => RunExplorerSetting(

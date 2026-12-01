@@ -273,7 +273,7 @@ public partial class MainWindow
         Require(!Folder.RegexQuery && Folder.Rows.Count == 0, $"As text, '\\.js$' matches no path ({Folder.Rows.Count} rows).");
         FolderSearchRegex.IsChecked = true; UpdateLayout();
         FolderSearch.Text = "("; UpdateLayout();
-        Require(Folder.FilterError is not null && StatusLabel.Text == Lang.Text(Folder.FilterError), "A broken expression must say why on the status line, in the interface language.");
+        Require(Folder.FilterError is not null && Status.Text == Lang.Text(Folder.FilterError), "A broken expression must say why on the status line, in the interface language.");
         Invoke(Bound(Folder.ClearFilterCommand));
         UpdateLayout();
         Require(FolderSearch.Text == "" && Folder.Rows.Count == 1 && ReferenceEquals(LeftFolders.SelectedItem, root), "The clear button must empty the filter and bring the root back, selected.");
