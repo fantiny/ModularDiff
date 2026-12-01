@@ -215,7 +215,7 @@ public partial class MainWindow
             await File.WriteAllTextAsync(longLeft, "one\ntwo\n"); await File.WriteAllTextAsync(longRight, "one\nTWO\n");
             LeftPath.Text = longLeft; RightPath.Text = longRight;
             await CommitPathBarAsync();
-            var tab = _activeSession?.TabButton ?? throw new InvalidOperationException("The long-name pair did not open in a tab.");
+            var tab = (_activeSession is { } activeS ? TabButtonOf(activeS) : null) ?? throw new InvalidOperationException("The long-name pair did not open in a tab.");
             UpdateLayout();
             if (tab.ActualWidth > tab.MaxWidth + 0.5)
                 throw new InvalidOperationException($"Tab is wider than the shared maximum ({tab.ActualWidth:0} > {tab.MaxWidth:0}).");
@@ -260,7 +260,7 @@ public partial class MainWindow
                 LeftPath.Text = Path.Combine(left, name); RightPath.Text = Path.Combine(right, name);
                 await CommitPathBarAsync();
             }
-            var tabs = _textSessions.Select(s => s.TabButton!).ToList();
+            var tabs = _textSessions.Select(s => TabButtonOf(s)!).ToList();
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             UpdateLayout();
             if (tabs.Count != names.Length) throw new InvalidOperationException($"Expected {names.Length} tabs, found {tabs.Count}.");
@@ -269,14 +269,14 @@ public partial class MainWindow
             foreach (var tab in tabs)
                 if (tab.ActualWidth > TabWidthLimit + 0.5)
                     throw new InvalidOperationException($"A tab with a long caption is wider than the Folder tab ({tab.ActualWidth:0} > {TabWidthLimit:0}).");
-            var captions = _textSessions.Select(s => s.Caption!.Text).ToList();
+            var captions = _textSessions.Select(s => TabCaptionOf(s)!.Text).ToList();
             for (int i = 0; i < names.Length; i++)
                 if (!captions[i].Contains('…') || !captions[i].EndsWith(Path.GetExtension(names[i]), StringComparison.Ordinal))
                     throw new InvalidOperationException($"A long name must be trimmed in the middle with its extension kept: '{captions[i]}' for {names[i]}.");
             if (captions.Distinct(StringComparer.Ordinal).Count() != captions.Count)
                 throw new InvalidOperationException("Tabs of files that differ only at the end of their names must stay distinguishable: " + string.Join(" | ", captions));
             foreach (var session in _textSessions)
-                if (!(session.TabButton!.ToolTip as string ?? "").Contains(session.LeftPath, StringComparison.Ordinal))
+                if (!(TabButtonOf(session)!.ToolTip as string ?? "").Contains(session.LeftPath, StringComparison.Ordinal))
                     throw new InvalidOperationException("The tab tooltip must carry the full path behind a trimmed caption.");
             if (Arg("--screenshot") is { } shot)
             {
@@ -297,7 +297,7 @@ public partial class MainWindow
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             UpdateLayout();
             double shown = TabStripScroll.HorizontalOffset;
-            var active = _activeSession!.TabButton!;
+            var active = TabButtonOf(_activeSession!)!;
             double activeLeft = active.TranslatePoint(new Point(0, 0), TabStripScroll).X;
             if (shown <= 0 || activeLeft < -0.5 || activeLeft + active.ActualWidth > TabStripScroll.ViewportWidth + 0.5)
                 throw new InvalidOperationException($"The tab that became active must be scrolled into view (x {activeLeft:0}..{activeLeft + active.ActualWidth:0} in a viewport of {TabStripScroll.ViewportWidth:0}, offset {shown:0}).");

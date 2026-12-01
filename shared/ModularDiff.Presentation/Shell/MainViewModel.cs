@@ -1,4 +1,5 @@
 using ModularDiff.Presentation.Folders;
+using ModularDiff.Presentation.Tabs;
 
 namespace ModularDiff.Presentation.Shell;
 
@@ -10,9 +11,10 @@ namespace ModularDiff.Presentation.Shell;
 /// </summary>
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
-    public MainViewModel(FolderViewModel folder, StatusBarViewModel status, LanguageViewModel language, IDialogService dialogs, IUiDispatcher dispatcher, IWindowService windows)
+    public MainViewModel(FolderViewModel folder, TabsViewModel tabs, StatusBarViewModel status, LanguageViewModel language, IDialogService dialogs, IUiDispatcher dispatcher, IWindowService windows)
     {
         Folder = folder;
+        Tabs = tabs;
         Status = status;
         Language = language;
         Dialogs = dialogs;
@@ -23,6 +25,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The folder view: its rows, filters, open folders and each side's selection.</summary>
     public FolderViewModel Folder { get; }
+
+    /// <summary>The open file-comparison tabs and the active tab.</summary>
+    public TabsViewModel Tabs { get; }
 
     /// <summary>Every line of text the window shows about its state.</summary>
     public StatusBarViewModel Status { get; }
@@ -77,7 +82,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Texts derived from state, in the language now in use. Runs when the pack changes;
     /// each part of the view model that owns such texts adds to it.</summary>
-    private void Relocalize() { }
+    private void Relocalize() => Tabs.Relocalize();
 
     private void OnLanguageChanged() => Relocalize();
 

@@ -495,7 +495,7 @@ public partial class MainWindow : Window
                 _activeSession = null;
             }
             foreach (var session in _textSessions)
-                if (session.TabButton is not null) session.TabButton.IsChecked = false;
+                if (TabButtonOf(session) is { } btn) btn.IsChecked = false;
         }
         ViewModel.IsTextView = text;
         SyncViewChrome();

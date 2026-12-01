@@ -15,38 +15,22 @@ namespace ModularDiff.Gui;
 /// gets its own text tab with independent comparison state (buffers, presentation, scroll).</summary>
 public partial class MainWindow
 {
-    private sealed class TextSession
+    private System.Collections.ObjectModel.ObservableCollection<TextSessionViewModel> _textSessions => ViewModel.Tabs.Sessions;
+    private TextSessionViewModel? _activeSession
     {
-        public required string LeftPath, RightPath;
-        public string Title = Lang.Get("tab_new_compare");
-        /// <summary>The "new comparison" tab: both paths empty. It is adopted by the first pair
-        /// compared while it is active (like a browser's new-tab page) and its title comes from the
-        /// language pack.</summary>
-        public bool IsBlank;
-        public TextBlock? Caption;
-        /// <summary>File titles above the panes belong to the tab: a blank tab shows none instead of
-        /// the titles of whatever was on screen before.</summary>
-        public string LeftTitle = "", RightTitle = "", LeftTitleTip = "", RightTitleTip = "";
-        public ComparisonResult? FileResult;
-        public TextPresentation? Presentation;
-        public FileComparison? TextFile;
-        public FolderNode? SourceNode;
-        public IEditBuffer? LeftBuffer, RightBuffer;
-        public BufferComparison? BufferDiff;
-        public int CurrentHunk = -1;
-        public double LeftVOffset, RightVOffset;
-        public bool IsDirty;
-        public ToggleButton? TabButton;
+        get => ViewModel.Tabs.Active;
+        set => ViewModel.Tabs.Active = value;
     }
+    private readonly Dictionary<TextSessionViewModel, (ToggleButton Button, TextBlock Caption)> _tabChrome = [];
+    private ToggleButton? TabButtonOf(TextSessionViewModel s) => _tabChrome.TryGetValue(s, out var c) ? c.Button : null;
+    private TextBlock? TabCaptionOf(TextSessionViewModel s) => _tabChrome.TryGetValue(s, out var c) ? c.Caption : null;
 
-    private readonly List<TextSession> _textSessions = [];
-    private TextSession? _activeSession;
     /// <summary>The hex and picture panes are window-wide (one Hex control for all tabs): this is the
     /// tab whose bytes they currently hold, and which of the two panes is showing.</summary>
-    private TextSession? _binarySession;
+    private TextSessionViewModel? _binarySession;
     private bool _binaryIsPicture;
 
-    private void BindBinaryView(TextSession session)
+    private void BindBinaryView(TextSessionViewModel session)
     {
         _binarySession = session;
         _binaryIsPicture = PictureHost.Visibility == Visibility.Visible;
@@ -80,9 +64,9 @@ public partial class MainWindow
 
     /// <summary>With more tabs than fit, the strip scrolls sideways: bring the tab that just became
     /// active into view (after the layout pass that positions it).</summary>
-    private void RevealTab(TextSession session)
+    private void RevealTab(TextSessionViewModel session)
     {
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => session.TabButton?.BringIntoView()));
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => TabButtonOf(session)?.BringIntoView()));
     }
 
     /// <summary>Orchestrator: runs the pure comparison, then wraps file results in a session
@@ -104,9 +88,9 @@ public partial class MainWindow
         }
     }
 
-    private TextSession CreateSession(string left, string right)
+    private TextSessionViewModel CreateSession(string left, string right)
     {
-        var session = new TextSession { LeftPath = left, RightPath = right };
+        var session = new TextSessionViewModel { LeftPath = left, RightPath = right };
         _textSessions.Add(session);
         return session;
     }
@@ -116,7 +100,7 @@ public partial class MainWindow
     /// <summary>The tab showing this pair — or, when the active tab is a blank "new comparison",
     /// that tab adopted for the pair; otherwise a new tab. A blank tab has no identity of its own
     /// (it adopts whatever is in the path boxes while active), so it never matches by path.</summary>
-    private TextSession FindOrAdoptSession(string left, string right)
+    private TextSessionViewModel FindOrAdoptSession(string left, string right)
     {
         var session = _textSessions.FirstOrDefault(s => !s.IsBlank
             && string.Equals(s.LeftPath, left, StringComparison.OrdinalIgnoreCase)
@@ -135,7 +119,7 @@ public partial class MainWindow
         return session;
     }
 
-    private async Task<TextSession> CreateTextTab(string left, string right)
+    private async Task<TextSessionViewModel> CreateTextTab(string left, string right)
     {
         var session = CreateSession(left, right);
         session.IsBlank = string.IsNullOrWhiteSpace(left) && string.IsNullOrWhiteSpace(right);
@@ -145,7 +129,7 @@ public partial class MainWindow
         return session;
     }
 
-    private void BuildTabButton(TextSession session)
+    private void BuildTabButton(TextSessionViewModel session)
     {
         // DockPanel rather than StackPanel: the caption is the fill child, so it is measured with
         // the width left beside the × under the tab's width limit. In a StackPanel it would get
@@ -163,17 +147,18 @@ public partial class MainWindow
         DockPanel.SetDock(close, Dock.Right);
         panel.Children.Add(close);
         panel.Children.Add(label);
-        session.Caption = label;
-        session.TabButton = new ToggleButton
+        
+        var button = new ToggleButton
         {
             Content = panel, Style = (Style)FindResource("SessionTab"), Padding = TabPadding,
         };
+        _tabChrome[session] = (button, label);
         // 一个预览处理器按命中目标分流:
         // · 点在 × 上 → 预览阶段立即关闭并吞掉事件(× 在激活标签页上曾被"防取消选中"逻辑吞掉,
         //   这正是"有时点 × 关不掉"的根因 —— 用户最常关的就是当前页);
         // · 点在激活标签其余区域 → 不允许 ToggleButton 取消选中,重新激活;
         // 隧道路由(外→内)保证本处理器先于内部按钮运行,顺序天然正确。
-        session.TabButton.PreviewMouseLeftButtonDown += (_, e) =>
+        button.PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (e.OriginalSource is DependencyObject source && FindParent<Button>(source) == close)
             {
@@ -181,13 +166,13 @@ public partial class MainWindow
                 _ = CloseTextTab(session);
                 return;
             }
-            if (session.TabButton.IsChecked == true)
+            if (button.IsChecked == true)
             {
                 e.Handled = true;
                 _ = SwitchToSession(session);
             }
         };
-        session.TabButton.Checked += (_, _) => _ = SwitchToSession(session);
+        button.Checked += (_, _) => _ = SwitchToSession(session);
         // 标签页右键:关闭此页 / 关闭其他 / 关闭全部(关闭全部后保留一个空白比较页)。
         // 菜单项用 Loc 键声明文案,随语言切换由 Loc.Apply 刷新。
         var menu = new ContextMenu();
@@ -202,9 +187,9 @@ public partial class MainWindow
         TabItem("tab_close_this", () => CloseTextTab(session));
         TabItem("tab_close_others", () => CloseOtherTabs(session));
         TabItem("tab_close_all", CloseAllTabs);
-        session.TabButton.ContextMenu = menu;
+        button.ContextMenu = menu;
         TabStripPanel.Children.Remove(NewTabButton);
-        TabStripPanel.Children.Add(session.TabButton);
+        TabStripPanel.Children.Add(button);
         TabStripPanel.Children.Add(NewTabButton);
         UpdateTabCaption(session);
     }
@@ -213,11 +198,11 @@ public partial class MainWindow
     /// a long file name is trimmed in the middle so its extension stays visible. Tooltip = the full
     /// pair of paths. A blank "new comparison" tab is not width-limited (its caption is a short
     /// phrase from the language pack, not a file name).</summary>
-    private void UpdateTabCaption(TextSession session)
+    private void UpdateTabCaption(TextSessionViewModel session)
     {
-        if (session.TabButton is not { } tab) return;
+        if (TabButtonOf(session) is not { } tab) return;
         tab.MaxWidth = session.IsBlank ? double.PositiveInfinity : TabWidthLimit;
-        session.Caption!.Text = session.IsBlank ? session.Title : TabCaption.Fit(session.Caption, session.Title, CaptionBudget);
+        TabCaptionOf(session)!.Text = session.IsBlank ? session.Title : TabCaption.Fit(TabCaptionOf(session)!, session.Title, CaptionBudget);
         tab.ToolTip = session.IsBlank ? session.Title : session.LeftPath + "\n" + session.RightPath;
         AutomationProperties.SetName(tab, session.Title);   // the visible caption may be trimmed
     }
@@ -236,7 +221,7 @@ public partial class MainWindow
     private bool _tabCloseBusy;
 
     /// <summary>关闭一个文本标签页;返回是否真的关闭(取消/保存失败返回 false,批量关闭据此中止)。</summary>
-    private async Task<bool> CloseTextTab(TextSession session)
+    private async Task<bool> CloseTextTab(TextSessionViewModel session)
     {
         if (_tabCloseBusy) return false;   // 连点 × 或与批量关闭并发时的重入保护
         _tabCloseBusy = true;
@@ -265,8 +250,9 @@ public partial class MainWindow
                     if (!await SaveBuffers([session.LeftBuffer, session.RightBuffer])) return false;
                 }
             }
-            _textSessions.Remove(session);
-            TabStripPanel.Children.Remove(session.TabButton);
+        _textSessions.Remove(session);
+        if (TabButtonOf(session) is { } removedButton) TabStripPanel.Children.Remove(removedButton);
+        _tabChrome.Remove(session);
             if (_textSessions.Count > 0) await SwitchToSession(_textSessions[^1]);
             else SwitchToFolderView();
             return true;
@@ -275,7 +261,7 @@ public partial class MainWindow
     }
 
     /// <summary>关闭除指定标签外的全部文本标签;任一保存提示被取消则中止后续。</summary>
-    private async Task CloseOtherTabs(TextSession keep)
+    private async Task CloseOtherTabs(TextSessionViewModel keep)
     {
         foreach (var session in _textSessions.Where(s => !ReferenceEquals(s, keep)).ToArray())
             if (!await CloseTextTab(session)) return;
@@ -305,7 +291,7 @@ public partial class MainWindow
         RememberCommittedPaths(_folderResult.LeftPath, _folderResult.RightPath);
     }
 
-    private async Task SwitchToSession(TextSession session)
+    private async Task SwitchToSession(TextSessionViewModel session)
     {
         // Already-active tab clicks must still reveal TextView: OpenNode used to leave
         // FolderView up while checking the new tab, and a second click would otherwise
@@ -323,7 +309,7 @@ public partial class MainWindow
         _activeSession = session;
         SetView(true);
         FolderTab.IsChecked = false;
-        foreach (var other in _textSessions) other.TabButton!.IsChecked = ReferenceEquals(other, session);
+        foreach (var other in _textSessions) TabButtonOf(other)!.IsChecked = ReferenceEquals(other, session);
         await RestoreSessionStateAsync(session);
         RevealTab(session);
         // Load content only when the session has no cached results (a freshly created tab whose
@@ -335,7 +321,7 @@ public partial class MainWindow
     /// <summary>Content for a freshly created tab: while a folder comparison is loaded the pair
     /// opens as a text tab inside it (a root compare would wipe the Folder tab); otherwise the pair
     /// becomes the root comparison.</summary>
-    private async Task LoadSessionContentAsync(TextSession session)
+    private async Task LoadSessionContentAsync(TextSessionViewModel session)
     {
         if (_folderResult is not null && _rootRequest is not null)
         {
@@ -349,11 +335,11 @@ public partial class MainWindow
 
     /// <summary>Marks <paramref name="session"/> as the active text tab and shows the file view
     /// without going through ToggleButton.Checked (which early-returns once _activeSession is set).</summary>
-    private void ActivateTextSession(TextSession session)
+    private void ActivateTextSession(TextSessionViewModel session)
     {
         _activeSession = session;
         FolderTab.IsChecked = false;
-        foreach (var other in _textSessions) other.TabButton!.IsChecked = ReferenceEquals(other, session);
+        foreach (var other in _textSessions) TabButtonOf(other)!.IsChecked = ReferenceEquals(other, session);
         SetView(true);
         RevealTab(session);
     }
@@ -363,7 +349,7 @@ public partial class MainWindow
     /// off when the capture happens because another pair is about to load — those boxes then describe
     /// the incoming pair, and letting the tab being left adopt them turned "open another pair" into
     /// "replace this tab" (the new pair was matched to it by path and loaded over its content).</summary>
-    private void SaveSessionState(TextSession session, bool adoptBoxes = true)
+    private void SaveSessionState(TextSessionViewModel session, bool adoptBoxes = true)
     {
         session.FileResult = _fileResult;
         session.Presentation = _presentation;
@@ -399,7 +385,7 @@ public partial class MainWindow
     /// picture panes are window-wide, so a tab shows only its own view — a binary tab brings its pane
     /// back (reloaded, unless the pane still holds this tab's bytes, which is how unsaved hex edits
     /// survive a tab switch), a text tab hides both. A blank tab is blank on every side.</summary>
-    private async Task RestoreSessionStateAsync(TextSession session)
+    private async Task RestoreSessionStateAsync(TextSessionViewModel session)
     {
         _fileResult = session.FileResult;
         _presentation = session.Presentation;

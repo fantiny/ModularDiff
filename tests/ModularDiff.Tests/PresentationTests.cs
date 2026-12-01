@@ -5,6 +5,7 @@ using ModularDiff.Core;
 using ModularDiff.Presentation.Abstractions;
 using ModularDiff.Presentation.Folders;
 using ModularDiff.Presentation.Shell;
+using ModularDiff.Presentation.Tabs;
 using static ModularDiff.Contracts.FileStatus;
 using Lang = ModularDiff.Presentation.Localization.Lang;
 
@@ -402,7 +403,7 @@ internal static class PresentationTests
         {
             var dialogs = new StubDialogService { FilePick = "/tmp/picked.txt", FolderPick = "/tmp/picked-dir" };
             var windows = new StubWindowService();
-            using var vm = new MainViewModel(new FolderViewModel(), new StatusBarViewModel(), new LanguageViewModel(), dialogs, new ImmediateDispatcher(), windows);
+            using var vm = new MainViewModel(new FolderViewModel(), new TabsViewModel(), new StatusBarViewModel(), new LanguageViewModel(), dialogs, new ImmediateDispatcher(), windows);
 
             Check(vm.IsFolderView && !vm.IsTextView, "starts on folder view");
             var changed = new List<string?>();
@@ -423,6 +424,19 @@ internal static class PresentationTests
             vm.Status.Text = "ready";
             vm.Status.EditStatus = "modified";
             Check(statusProps.Contains(nameof(StatusBarViewModel.Text)) && statusProps.Contains(nameof(StatusBarViewModel.EditStatus)), "StatusBarViewModel raises change notifications");
+
+            // TabsViewModel tracks open sessions, active flag, pair lookup, and dirty title marker without WPF.
+            var tabA = new TextSessionViewModel { LeftPath = "a.txt", RightPath = "b.txt", Title = "a.txt" };
+            var tabB = new TextSessionViewModel { LeftPath = "", RightPath = "", IsBlank = true };
+            vm.Tabs.Add(tabA); vm.Tabs.Add(tabB);
+            vm.Tabs.Active = tabA;
+            Check(tabA.IsActive && !tabB.IsActive && ReferenceEquals(vm.Tabs.FindByPair("A.TXT", "B.TXT"), tabA), "TabsViewModel tracks active tab and case-insensitive pair lookup");
+            tabA.IsDirty = true;
+            Check(tabA.DisplayTitle == "* a.txt", "dirty tab prefixes title with asterisk");
+            vm.Tabs.Active = tabB;
+            Check(!tabA.IsActive && tabB.IsActive, "switching active tab updates IsActive on both");
+            vm.Tabs.Remove(tabB);
+            Check(vm.Tabs.Active is null && vm.Tabs.Sessions.Count == 1, "removing the active tab clears Active");
             return Task.CompletedTask;
         });
 
