@@ -320,7 +320,7 @@ internal static class FolderViewTests
             check(FileRows().Length == 0 && FolderRows().SequenceEqual(["docs", "src"]) && filtered.FolderRows.All(f => f.Status == FileStatus.Equal),
                 $"status filter 'identical': the two folders that hold only equal files and the equal root files; x (different inside) is gone {string.Join(", ", filtered.FolderRows.Select(f => f.RelativePath))}");
             filtered.ToggleFolder("src");
-            check(FileRows().SequenceEqual(["src/a.cs", "src/b.txt"]) && filtered.FolderRows.Count == 4, "opening a folder under the same filter shows what passes inside it");
+            check(FileRows().SequenceEqual(new[] { "src/a.cs", "src/b.txt" }.Select(p => p.Replace('/', Path.DirectorySeparatorChar))) && filtered.FolderRows.Count == 4, "opening a folder under the same filter shows what passes inside it");
             filtered.ToggleFolder("src");
             filtered.SetFolderFilter("*.cs", regexMode: false, statusFilter: 2);   // 名称与状态筛选叠加
             check(FileRows().Count() == 2, "name and status filters should combine");

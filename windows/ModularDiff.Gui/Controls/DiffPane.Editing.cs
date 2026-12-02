@@ -9,6 +9,11 @@ public sealed partial class DiffPane
 {
     public IEditBuffer? Buffer { get; private set; }
     public int CaretOffset => _caret;
+    /// <summary>The other end of the selection (the caret is one end).</summary>
+    public int SelectionAnchor => _selectionAnchor;
+    /// <summary>The caret or the selection moved, or the pane attached other buffers: the host reports the
+    /// new selection to the view model, which keeps no pane of its own.</summary>
+    public event Action<DiffPane>? SelectionChanged;
     public event Action<DiffPane, TextEdit>? EditRequested;
     public event Action<DiffPane, bool>? HistoryRequested;
     public event Action<DiffPane, int>? SplitMenuRequested;
@@ -60,6 +65,7 @@ public sealed partial class DiffPane
     {
         Buffer = buffer; _bufferVersion = -1; _caret = _selectionAnchor = 0;
         RefreshBufferCache(); InvalidateMeasure(); InvalidateVisual();
+        SelectionChanged?.Invoke(this);
     }
     private void RefreshBufferCache()
     {
@@ -107,6 +113,7 @@ public sealed partial class DiffPane
             else if (x > _horizontalOffset + _viewport.Width - 90) SetHorizontalOffset(x - Math.Max(20, _viewport.Width - 110));
         }
         InvalidateVisual();
+        SelectionChanged?.Invoke(this);
     }
     private static string ExpandTabs(string text)
     {
@@ -185,6 +192,7 @@ public sealed partial class DiffPane
             _selectionAnchor = begin; _caret = end;
         }
         CaptureMouse(); RowSelected?.Invoke(Math.Min(row, Math.Max(0, _rows.Count - 1))); InvalidateVisual(); e.Handled = true;
+        SelectionChanged?.Invoke(this);
     }
     private void EditMouseMove(MouseEventArgs e)
     {
@@ -198,6 +206,7 @@ public sealed partial class DiffPane
             return;
         }
         SetCaret(offset, true, false);
+        SelectionChanged?.Invoke(this);
     }
     private void UpdateColumnSelection(int line, int offset)
     {
@@ -386,7 +395,13 @@ public sealed partial class DiffPane
             else handled = false;
         }
         catch (System.Runtime.InteropServices.ExternalException) { /* A temporarily busy clipboard must not terminate the editor. */ }
-        if (handled) { e.Handled = true; if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End) RowSelected?.Invoke(_selected); InvalidateVisual(); }
+        if (handled)
+        {
+            e.Handled = true;
+            if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End) RowSelected?.Invoke(_selected);
+            InvalidateVisual();
+            SelectionChanged?.Invoke(this);
+        }
         return handled;
     }
     protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e) { base.OnGotKeyboardFocus(e); InvalidateVisual(); }

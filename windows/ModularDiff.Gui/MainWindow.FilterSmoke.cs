@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using CommunityToolkit.Mvvm.Input;
 using ModularDiff.Contracts;
 using ModularDiff.Core;
 using ModularDiff.Gui.Controls;
@@ -29,11 +30,10 @@ public partial class MainWindow
             FolderSearch.Focus();
             foreach (int files in new[] { 20_000, 100_000 })
             {
-                _folderResult = SyntheticFolders(files);
-                _rootRequest = new ComparisonRequest(_folderResult.LeftPath, _folderResult.RightPath, "myers", new());
+                var synthetic = SyntheticFolders(files);
                 FolderSearch.Text = "";
-                _tree = await Task.Run(() => FolderTree.Build(_folderResult, default));
-                Folder.Show(_tree);
+                ShowSynthetic(synthetic, await Task.Run(() => FolderTree.Build(synthetic, default)),
+                    new ComparisonRequest(synthetic.LeftPath, synthetic.RightPath, "myers", new()));
                 FolderSearch.Text = "j";
                 UpdateLayout();
 

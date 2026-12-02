@@ -1,135 +1,100 @@
-
-using System.Collections.Concurrent;
-using System.IO;
-using System.Text;
-using System.Threading;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Microsoft.Win32;
-using ModularDiff.Contracts;
-using ModularDiff.Core;
+using Microsoft.Extensions.DependencyInjection;
+using ModularDiff.Gui.Behaviors;
 using ModularDiff.Gui.Controls;
+using ModularDiff.Presentation.Abstractions;
 
 namespace ModularDiff.Gui;
 
-public partial class MainWindow : Window
+/// <summary>
+/// The main window: its XAML and the glue only a window can do. Everything it shows and everything
+/// a command does lives in <see cref="MainViewModel"/> and its parts; the XAML binds to them. What
+/// is left here needs the controls themselves: the panes report their caret and selection to the
+/// view model, the view model's visual requests (a row to reveal, a caret to place, a menu to show)
+/// are carried out, scrolling is kept in step, the layout is rearranged, and the binary panes load
+/// their bytes and pixels (<see cref="IBinaryViewHost"/>).
+/// </summary>
+public partial class MainWindow : Window, IBinaryViewHost
 {
-    private readonly PluginCatalog _plugins;
-    private string _committedLeft = "", _committedRight = "";
-    private readonly ComparisonEngine _engine;
     private readonly string[] _arguments;
-    private ComparisonResult? _folderResult, _fileResult;
-    /// <summary>Whether <see cref="_folderResult"/> is the whole comparison. While a scan runs — and after one was
-    /// cancelled — it is the root wave alone, which is not what a report should be made of.</summary>
-    private bool _folderResultFinal;
-    private ComparisonRequest? _rootRequest;
-    private FolderTree? _tree;
-    /// <summary>The window's state and commands, kept apart from the window (MainViewModel): the XAML
-    /// binds to it, and this window contributes what only a window can — dialogs, focus, scrolling,
-    /// the life of its controls.</summary>
-    private MainViewModel ViewModel { get; }
-    /// <summary>The folder view's state and commands; the lists bind to it. A short name: the window's
-    /// code and the smokes read it on every other line.</summary>
+    private IServiceScope? _scope;   // the view model graph this window was made from; disposed with the window
+    private MainViewModel ViewModel => (MainViewModel)DataContext;
     private FolderViewModel Folder => ViewModel.Folder;
-    /// <summary>Every line of text the window shows about its state.</summary>
-    private StatusBarViewModel Status => ViewModel.Status;
-    private readonly IWindowService _windows;
-    /// <summary>The folder view's rows on screen: the view model's list, under the name the window reads it by.</summary>
-    private IReadOnlyList<FolderNode> FolderRows => Folder.Rows;
-    private FolderNode? _currentNode;
-    /// <summary>Sticky left/right file picks for BC-style cross-name compare. Survives the
-    /// non-Ctrl first click of a double-click so Open still uses the independent pair.</summary>
-    // 目录视图选择:两侧 FolderList 各自独立;跨文件配对在打开时解析(见 FolderOpenPlan)。
-    private FileComparison? _textFile;
-    private CancellationTokenSource? _comparisonCancellation, _detailCancellation;
-    private bool _ready, _busy, _syncText, _syncFolderScroll, _syncFolderSelection;
-    private int _currentHunk = -1;
-    private int _folderSnapshotVersion;
-    private readonly ConcurrentQueue<FileComparison> _folderAdds = new();
-    private readonly ConcurrentQueue<FileComparison> _folderUpdates = new();
-    private string _folderProgressStatus = "";
-    private string _folderProgressActivity = "";
-    private volatile bool _folderUiDirty;
-    private IDisposable? _folderUiTimer;
+    private TextViewModel Text => ViewModel.Comparison.Text;
     private static int _windowCount;
-    private sealed record ModuleChoice(string? Id, string DisplayName);
-
-    /// <summary>Progress that never marshals to the UI SynchronizationContext — scan/compare
-    /// callbacks stay on the thread pool so the dispatcher queue is not flooded.</summary>
-    private sealed class ThreadPoolProgress<T>(Action<T> handler) : IProgress<T>
-    {
-        public void Report(T value) => ThreadPool.UnsafeQueueUserWorkItem(static state =>
-        {
-            var (action, item) = ((Action<T>, T))state!;
-            try { action(item); }
-            catch { /* progress must not tear down the compare */ }
-        }, (handler, value));
-    }
+    private bool _syncText, _allowClose, _closingPrompt;
 
     public MainWindow(string[] arguments, MainViewModel viewModel, IWindowService windows)
     {
         _arguments = arguments;
-        ViewModel = viewModel;
-        _windows = windows;
         InitializeComponent();
         DataContext = viewModel;   // the XAML binds to the view model from here on
         int cascade = Interlocked.Increment(ref _windowCount) - 1;   // 新窗口级联偏移，避免完全叠加难发现
         Left = 70 + (cascade % 12) * 36; Top = 46 + (cascade % 12) * 30;
-        _plugins = App.Plugins;
-        Lang.Changed += LocalizeUI;   // shared catalog; every later switch re-applies the whole window
-        Closed += (_, _) => { Lang.Changed -= LocalizeUI; ViewModel.Dispose(); _comparisonCancellation?.Cancel(); _detailCancellation?.Cancel(); };
-        ReportDeclarativeFileIssues();
-        _engine = new(_plugins);
-        _session = new(_plugins);
-        AlgorithmBox.ItemsSource = _plugins.GetAll<IDiffAlgorithm>();
-        AlgorithmBox.SelectedItem = _plugins.GetAll<IDiffAlgorithm>().FirstOrDefault(p => p.Id == "myers");
-        ModuleBox.ItemsSource = new[] { new ModuleChoice(null, Lang.Get("module_auto")) }.Concat(_plugins.GetAll<IComparisonModule>().Select(p => new ModuleChoice(p.Id, p.DisplayName))).ToArray();
-        ModuleBox.SelectedIndex = 0;
-        PresentationBox.ItemsSource = _plugins.GetAll<ITextPresentation>();
-        PresentationBox.SelectedItem = _plugins.GetAll<ITextPresentation>().FirstOrDefault(p => p.Id == "side-by-side") ?? _plugins.GetAll<ITextPresentation>().FirstOrDefault();
-        FormatBox.ItemsSource = _plugins.GetAll<IResultFormatter>(); FormatBox.SelectedIndex = 0;
-        ViewModel.LeftPath = Arg("--left") ?? ""; ViewModel.RightPath = Arg("--right") ?? "";
-        Status.PluginSummary = Lang.Get("plugins_loaded", _plugins.GetAll<IPlugin>().Count);
+        viewModel.Comparison.Text.BinaryView = this;   // the hex and picture panes are this window's
+        viewModel.Comparison.Editing.SuppressErrorDialog = arguments.Contains("--edit-smoke-test");
+        viewModel.Comparison.LeftPath = Arg("--left") ?? ""; viewModel.Comparison.RightPath = Arg("--right") ?? "";
+
+        // The panes report what the user does in them.
+        LeftCode.EditRequested += (pane, edit) => Text.ApplyEdit(EditSide.Left, edit);
+        RightCode.EditRequested += (pane, edit) => Text.ApplyEdit(EditSide.Right, edit);
+        LeftCode.HistoryRequested += (_, redo) => Forget(Text.HistoryAsync(EditSide.Left, redo));
+        RightCode.HistoryRequested += (_, redo) => Forget(Text.HistoryAsync(EditSide.Right, redo));
+        LeftCode.GotKeyboardFocus += (_, _) => Text.ActiveSide = EditSide.Left;
+        RightCode.GotKeyboardFocus += (_, _) => Text.ActiveSide = EditSide.Right;
+        LeftCode.SplitMenuRequested += ShowEditorMenu;
+        RightCode.SplitMenuRequested += ShowEditorMenu;
+        LeftCode.SelectionChanged += ReportSelection;
+        RightCode.SelectionChanged += ReportSelection;
         LeftCode.ViewChanged += CodeScrolled; RightCode.ViewChanged += CodeScrolled;
-        LeftCode.RowSelected += index => CodeSelected(index, LeftCode);
-        RightCode.RowSelected += index => CodeSelected(index, RightCode);
-        LeftCode.ExpandContext += () => TextFilter.SelectedIndex = 0;
-        RightCode.ExpandContext += () => TextFilter.SelectedIndex = 0;
-        Overview.NavigateRequested += NavigateSource;
-        LeftCode.ShowEndings = RightCode.ShowEndings = false;
-        if (_plugins.Diagnostics.Count > 0)
-        {
-            Status.Text = Lang.Get("status_plugins_failed", string.Join(" | ", _plugins.Diagnostics));
-            ViewModel.CanCompare = false;
-        }
-        LeftPath.TextChanged += (_, _) => UpdatePathBoxTips();
-        RightPath.TextChanged += (_, _) => UpdatePathBoxTips();
-        InitializeEditing(); InitializeSync(); InitializeLineTools(); InitializeSessions(); InitializeFolderOps(); InitializeTabs();
-        // The folder view. The lists show the view model's selection and rows; what it asks for is
-        // done here — subscribed after the XAML loaded, so nothing answers the initial bindings.
+        LeftCode.RowSelected += index => RowSelected(LeftCode, index);
+        RightCode.RowSelected += index => RowSelected(RightCode, index);
+        LeftCode.ExpandContext += () => Text.FilterIndex = 0;
+        RightCode.ExpandContext += () => Text.FilterIndex = 0;
+        Overview.NavigateRequested += source => Text.NavigateSource(source);
+
+        // The folder lists show the view model's selection and rows.
         LeftFolders.Selection = Folder.Left; RightFolders.Selection = Folder.Right;
-        Folder.RowsChanged += FolderRowsChanged;
+        Folder.RowsChanged += (_, _) => { LeftFolders.SetRows(Folder.Rows); RightFolders.SetRows(Folder.Rows); };
         Folder.FilterChanged += (_, _) => ScrollFoldersToTop();
-        Folder.Left.Changed += FolderSelectionChanged; Folder.Right.Changed += FolderSelectionChanged;
-        Folder.OpenRequested += (_, plan) => _ = OpenFolderPlanAsync(plan);
-        ViewModel.Text.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(TextViewModel.CodeFontSize))
-            {
-                _syncText = true; LeftCode.Zoom(ViewModel.Text.CodeFontSize); RightCode.Zoom(ViewModel.Text.CodeFontSize); _syncText = false; UpdateOverview();
-            }
-            else if (e.PropertyName == nameof(TextViewModel.IsReplaceVisible) && ViewModel.Text.IsReplaceVisible)
-            {
-                ReplaceBox.Focus(); ReplaceBox.SelectAll();
-            }
-        };
-        BindViewModelCommands();
-        _ready = true;
-        LocalizeUI();   // plugin lists and state-derived labels exist only after initialization
+        Folder.RevealRequested += node => { LeftFolders.ScrollIntoView(node); RightFolders.ScrollIntoView(node); };
+        LeftFolders.ContextMenuOpening += FolderMenuOpening;
+        RightFolders.ContextMenuOpening += FolderMenuOpening;
+
+        // What the view model asks of the view.
+        Text.RowsSet += (rows, reset) => { _syncText = true; LeftCode.SetRows(rows, reset); RightCode.SetRows(rows, reset); _syncText = false; };
+        Text.PresentationSet += () => Overview.SetPresentation(Text.Presentation);
+        Text.BuffersAttached += AttachPaneBuffers;
+        Text.Cleared += ClearPanes;
+        Text.CaretSet += ApplyCaret;
+        Text.RowRevealRequested += row => { LeftCode.SelectRow(row); RightCode.SelectRow(row); LeftCode.Focus(); };
+        Text.RowSelectionRequested += row => { LeftCode.SelectRow(row); RightCode.SelectRow(row); };
+        Text.RowSyncRequested += side => SyncRowFrom(side);
+        Text.OffsetsRestoreRequested += (left, right) => { LeftCode.SetVerticalOffset(left); RightCode.SetVerticalOffset(right); };
+        Text.ColumnSelectionRequested += (side, first, last) => Pane(side).SelectColumn(first, last, 0, int.MaxValue);
+        Text.TabRevealRequested += BringActiveTabIntoView;
+        Text.CaretPreserveRequested += side => Pane(side).SetCaret(Pane(side).CaretOffset, extend: true);
+        Text.HexOffsetRequested += offset => Hex.GoToOffset(offset);
+        Text.PropertyChanged += TextPropertyChanged;
+        ViewModel.Comparison.PathErrorReported += (atRight, reason) => ShowPathError(atRight ? RightPath : LeftPath, reason);
+        ViewModel.Comparison.FocusRequested += Focus;
+        Text.FocusRequested += Focus;
+        ViewModel.Theme.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ThemeViewModel.IsDark)) ApplyTheme(); };
+        Hex.MouseRightButtonUp += HexContextMenu;
+
+        ApplyTextSettings();
+        ApplyTheme();
+        Lang.Changed += LocalizeUI;   // shared catalog; every later switch re-applies the whole window
+        Closing += EditorClosing;
+        Closed += (_, _) => { Lang.Changed -= LocalizeUI; viewModel.Dispose(); _scope?.Dispose(); };
+        LocalizeUI();
+        ReportDeclarativeFileIssues();
+
         if (double.TryParse(Arg("--smoke-width"), out double width)) Width = Math.Max(MinWidth, width);
         if (arguments.Contains("--filter-smoke-test")) Loaded += FilterSmokeTest;
         else if (arguments.Contains("--sync-smoke-test")) Loaded += SyncSmokeTest;
@@ -137,1228 +102,281 @@ public partial class MainWindow : Window
         else if (arguments.Contains("--smoke-test")) Loaded += SmokeTest;
         else if (arguments.Contains("--auto-compare")) Loaded += async (_, _) =>
         {
-            try { await CompareAndTrackSession(); }
-            catch (Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "md-crash.log"), ex.ToString()); Status.Text = Lang.Get("status_auto_compare_failed", Lang.Text(ex.Message)); }
+            try { await ViewModel.Comparison.CompareAndTrackSessionAsync(); }
+            catch (Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "md-crash.log"), ex.ToString()); ViewModel.Status.Text = Lang.Get("status_auto_compare_failed", Lang.Text(ex.Message)); }
         };
-        if (arguments.Contains("--wrap")) WrapToggle.IsChecked = true;
+        if (arguments.Contains("--wrap")) Text.WordWrap = true;
     }
+
     private string? Arg(string name) { int i = Array.IndexOf(_arguments, name); return i >= 0 && i + 1 < _arguments.Length ? _arguments[i + 1] : null; }
 
-    private void BindViewModelCommands()
+    /// <summary>The composition root hands over the scope the view model was built from.</summary>
+    public void Owns(IServiceScope scope) => _scope = scope;
+
+    /// <summary>A request the pane made that runs to its end on its own; its failures are reported by the view model.</summary>
+    private static void Forget(Task task) => _ = task;
+
+    private static EditSide Side(DiffPane pane) => pane.IsLeft ? EditSide.Left : EditSide.Right;
+    private DiffPane Pane(EditSide side) => side == EditSide.Left ? LeftCode : RightCode;
+
+    // ── the panes report to the view model ──
+
+    private void ReportSelection(DiffPane pane) =>
+        Text.ReportSelection(Side(pane), pane.CaretOffset, pane.SelectionAnchor, pane.SelectedSourceLines(), pane.SelectedRow);
+
+    /// <summary>A row was selected in one pane: the other follows, and the hunk counter with them.</summary>
+    private void RowSelected(DiffPane source, int index)
     {
-        ViewModel.OnCompare = CommitPathBarAsync;
-        ViewModel.OnCancel = () => CancelClick(this, new RoutedEventArgs());
-        ViewModel.OnSwap = async () => { SwapClick(this, new RoutedEventArgs()); await Task.CompletedTask; };
-        ViewModel.OnExport = () => ExportClick(this, new RoutedEventArgs());
-        ViewModel.OnOpenSelected = () => OpenSelectedClick(this, new RoutedEventArgs());
-        ViewModel.OnPreviousFile = () => NavigateFile(-1);
-        ViewModel.OnNextFile = () => NavigateFile(1);
-        ViewModel.OnPreviousDiff = () => PreviousDiff(this, new RoutedEventArgs());
-        ViewModel.OnNextDiff = () => NextDiff(this, new RoutedEventArgs());
-        ViewModel.OnSaveLeft = async () => { SaveLeft(this, new RoutedEventArgs()); await Task.CompletedTask; };
-        ViewModel.OnSaveRight = async () => { SaveRight(this, new RoutedEventArgs()); await Task.CompletedTask; };
-        ViewModel.OnSaveAll = async () => { SaveAll(this, new RoutedEventArgs()); await Task.CompletedTask; };
-        ViewModel.OnUndo = () => UndoClick(this, new RoutedEventArgs());
-        ViewModel.OnRedo = () => RedoClick(this, new RoutedEventArgs());
-        ViewModel.OnCopyLeftToRight = () => CopyBlock(true);
-        ViewModel.OnCopyRightToLeft = () => CopyBlock(false);
-        ViewModel.OnCopyAllLeft = () => CopyAllBlocks(false);
-        ViewModel.OnCopyAllRight = () => CopyAllBlocks(true);
-        ViewModel.OnFormatSide = () => FormatSideClick(this, new RoutedEventArgs());
-        ViewModel.OnRealign = async () => { RealignClick(this, new RoutedEventArgs()); await Task.CompletedTask; };
-        ViewModel.OnToggleLayout = () => ToggleLayoutClick(this, new RoutedEventArgs());
-        ViewModel.OnFindNext = FindNext;
-        ViewModel.OnReplaceOne = ReplaceNext;
-        ViewModel.OnReplaceAll = async () => { ReplaceAllClick(this, new RoutedEventArgs()); await Task.CompletedTask; };
-        ViewModel.OnSyncHistory = () => SyncHistoryClick(this, new RoutedEventArgs());
-        ViewModel.OnFolderSync = async mode => { FolderSyncClick(new Button { Tag = mode }, new RoutedEventArgs()); await Task.CompletedTask; };
-        ViewModel.OnSaveSession = () => SaveSessionClick(this, new RoutedEventArgs());
-        ViewModel.OnDeleteSession = () => DeleteSessionClick(this, new RoutedEventArgs());
-        ViewModel.OnRegisterExplorer = () => InstallExplorerClick(this, new RoutedEventArgs());
-        ViewModel.OnUnregisterExplorer = () => UninstallExplorerClick(this, new RoutedEventArgs());
-        ViewModel.OnEnableClassicMenu = () => ClassicMenuClick(this, new RoutedEventArgs());
-        ViewModel.OnEnableModernMenu = () => ModernMenuClick(this, new RoutedEventArgs());
+        if (!ReferenceEquals(source, LeftCode)) LeftCode.SelectRow(index, false);
+        if (!ReferenceEquals(source, RightCode)) RightCode.SelectRow(index, false);
+        Text.SelectRow(index);
     }
 
-    /// <summary>One regex per line; invalid patterns fail the comparison with a clear message.</summary>
-    private IReadOnlyList<string>? ParseUnimportantPatterns()
-    {
-        if (UnimportantBox.Text.Length == 0) return null;
-        var patterns = UnimportantBox.Text.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
-        foreach (string pattern in patterns)
-        {
-            try { _ = new System.Text.RegularExpressions.Regex(pattern); }
-            catch (ArgumentException ex) { throw new InvalidOperationException(Lang.Get("err_unimportant_rule", pattern, Lang.Text(ex.Message))); }
-        }
-        return patterns.Length > 0 ? patterns : null;
-    }
-    // The Compare button and Enter share one entry: validate, then re-compare (CommitPathBarAsync).
-    private async void CompareClick(object sender, RoutedEventArgs e) => await CommitPathBarAsync();
-
-    private async void PathBarKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Enter) return;
-        e.Handled = true;
-        await CommitPathBarAsync();
-    }
-
-    /// <summary>Enter in the path bar or the Compare button: validates both paths, then re-compares.
-    /// Two files entered while a folder comparison is loaded open as a text tab, so the Folder tab
-    /// keeps its comparison; anything else replaces the root comparison. An invalid path restores the
-    /// last committed pair — the boxes always describe what is on screen, which sync and session
-    /// bookkeeping rely on — and reports the reason at the box itself; with nothing committed yet
-    /// (fresh window) the typed text is kept so it can be corrected.</summary>
-    private async Task CommitPathBarAsync()
-    {
-        if (_busy) return;
-        if (!PathBarCommit.TryResolve(LeftPath.Text, RightPath.Text, out string left, out string right, out string? error))
-        {
-            string reason = error is null ? Lang.Get("status_path_restored") : Lang.Text(error);
-            TextBox atFault = PathBoxAtFault(LeftPath.Text, RightPath.Text);
-            if (_committedLeft.Length > 0 || _committedRight.Length > 0) { LeftPath.Text = _committedLeft; RightPath.Text = _committedRight; }
-            ShowPathError(atFault, reason);
-            return;
-        }
-        if (_folderResult is not null && _rootRequest is not null && File.Exists(left) && File.Exists(right))
-        {
-            LeftPath.Text = left; RightPath.Text = right;
-            if (await OpenPathBarPair(left, right)) RememberCommittedPaths(left, right);
-            else { LeftPath.Text = _committedLeft; RightPath.Text = _committedRight; }
-            return;
-        }
-        if (!await CanLeaveEdits())
-        {
-            LeftPath.Text = _committedLeft;
-            RightPath.Text = _committedRight;
-            return;
-        }
-        LeftPath.Text = left;
-        RightPath.Text = right;
-        await CompareAndTrackSession();
-        if (_rootRequest is not null
-            && string.Equals(_rootRequest.LeftPath, left, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(_rootRequest.RightPath, right, StringComparison.OrdinalIgnoreCase))
-            RememberCommittedPaths(left, right);
-        else
-        {
-            LeftPath.Text = _committedLeft;
-            RightPath.Text = _committedRight;
-        }
-    }
-
-    /// <summary>Which path box to flag after a rejected commit: the first side that does not resolve
-    /// to an existing file or folder, or the right box when both exist (mixed kinds).</summary>
-    private TextBox PathBoxAtFault(string leftText, string rightText)
-    {
-        static bool Exists(string? text)
-        {
-            try { string full = Path.GetFullPath((text ?? "").Trim()); return File.Exists(full) || Directory.Exists(full); }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
-        }
-        return Exists(leftText) ? RightPath : LeftPath;
-    }
-
-    /// <summary>Reports a rejected path where it happened: status bar plus a tooltip that opens at
-    /// once on the offending box (a status line at the bottom of the window is easy to miss).</summary>
-    private void ShowPathError(TextBox box, string reason)
-    {
-        Status.Text = reason;
-        var hint = new ToolTip { Content = reason, PlacementTarget = box, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, StaysOpen = true };
-        box.ToolTip = hint;
-        box.Focus(); box.SelectAll();
-        hint.IsOpen = true;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            hint.IsOpen = false;
-            if (ReferenceEquals(box.ToolTip, hint)) UpdatePathBoxTips();   // back to the regular full-path hint
-        };
-        timer.Start();
-    }
-
-    /// <summary>Path box tooltips lead with the full path (the boxes clip long paths), then the hint.</summary>
-    private void UpdatePathBoxTips()
-    {
-        if (LeftPath is null || RightPath is null) return;
-        foreach (var box in new[] { LeftPath, RightPath })
-        {
-            if (box.ToolTip is ToolTip { IsOpen: true }) continue;   // an error hint is showing
-            string hint = Lang.Get("path_tip");
-            box.ToolTip = string.IsNullOrWhiteSpace(box.Text) ? hint : box.Text.Trim() + "\n" + hint;
-        }
-    }
-
-    /// <summary>Opens two files typed into the path bar as a text tab while the folder comparison
-    /// stays loaded. Returns false when the user cancelled or the load failed.</summary>
-    private async Task<bool> OpenPathBarPair(string left, string right)
-    {
-        string name = Path.GetFileName(left), other = Path.GetFileName(right);
-        string caption = string.Equals(Path.GetDirectoryName(left), Path.GetDirectoryName(right), StringComparison.OrdinalIgnoreCase)
-            ? name : name + " ↔ " + other;
-        if (!await LoadFilePairAsync(left, right, caption, knownError: null, sourceNode: null)) return false;
-        if (_rootRequest is { } request) RecordRecentComparison(request with { LeftPath = left, RightPath = right });
-        return true;
-    }
-
-    private void RememberCommittedPaths(string left, string right)
-    {
-        _committedLeft = left;
-        _committedRight = right;
-    }
-    private async Task CompareAsync()
-    {
-        if (_busy || !await CanLeaveEdits()) return;
-        ClearEditors();
-        _detailCancellation?.Cancel();
-        _comparisonCancellation?.Dispose(); _comparisonCancellation = new();
-        var token = _comparisonCancellation.Token;
-        _busy = true; ViewModel.CanCompare = false; ViewModel.CanCancel = true; ViewModel.CanExport = false;
-        _binarySession = null;   // the panes are about to show a new root comparison, not a tab's bytes
-        _folderResult = _fileResult = null; _folderResultFinal = false; _rootRequest = null; _tree = null; _currentNode = null; _textFile = null; _presentation = null;
-        _folderSnapshotVersion++;
-        while (_folderAdds.TryDequeue(out _)) { }
-        while (_folderUpdates.TryDequeue(out _)) { }
-        _folderProgressStatus = ""; _folderProgressActivity = Lang.Get("activity_comparing"); _folderUiDirty = false;
-        Folder.Show(null);   // no tree, no rows, no selection until the first one arrives
-        LeftCode.SetRows([]); RightCode.SetRows([]); Overview.SetPresentation(null);
-        HexHost.Visibility = Visibility.Collapsed; PictureHost.Visibility = Visibility.Collapsed;
-        ViewModel.IsTextView = false;
-        Status.Activity = Lang.Get("activity_comparing");
-        StartFolderUiTimer();
-        try
-        {
-            if (string.IsNullOrWhiteSpace(LeftPath.Text) || string.IsNullOrWhiteSpace(RightPath.Text)) throw new InvalidOperationException(Lang.Get("status_fill_paths"));
-            if (AlgorithmBox.SelectedItem is not IDiffAlgorithm algorithm) throw new InvalidOperationException(Lang.Get("status_no_algorithm"));
-            var request = new ComparisonRequest(Path.GetFullPath(LeftPath.Text), Path.GetFullPath(RightPath.Text), algorithm.Id,
-                new(IgnoreCaseBox.IsChecked == true, IgnoreWhitespaceBox.IsChecked == true, IgnoreEolBox.IsChecked == true, RecursiveBox.IsChecked == true,
-                    UnimportantPatterns: ParseUnimportantPatterns()));
-            string? module = (ModuleBox.SelectedItem as ModuleChoice)?.Id;
-            // Thread-pool progress: never Post to the UI sync context (that was freezing the UI).
-            IProgress<ComparisonProgress> progress = new ThreadPoolProgress<ComparisonProgress>(p => OnDirectoryProgress(p, token));
-            var result = await Task.Run(() => _engine.CompareAsync(request, module, progress, token), token);
-            _rootRequest = request;
-            // Drop progressive queues — final rebuild is authoritative and avoids a UI hitch
-            // flushing hundreds of thousands of deferred adds/updates.
-            while (_folderAdds.TryDequeue(out _)) { }
-            while (_folderUpdates.TryDequeue(out _)) { }
-            if (Directory.Exists(request.LeftPath) && Directory.Exists(request.RightPath))
-                await ApplyFinalFolderResult(result, token);
-            else
-            {
-                _fileResult = result; _textFile = result.Files.Single();
-                SetTextHeaders(result.LeftPath, result.RightPath, _textFile);
-                await RebuildPresentation(token); await AttachEditors(result.LeftPath, result.RightPath, token);
-                SetView(true); LeftCode.Focus();
-            }
-            ViewModel.CanExport = true;
-            UpdateSummary();
-            RecordRecentComparison(request);
-            RememberCommittedPaths(request.LeftPath, request.RightPath);
-            LeftPath.Text = request.LeftPath;
-            RightPath.Text = request.RightPath;
-        }
-        catch (OperationCanceledException) { Status.Text = Lang.Get("status_cancelled"); }
-        catch (Exception ex) { Status.Text = Lang.Get("status_compare_failed_msg", Lang.Text(ex.Message)); }
-        finally
-        {
-            StopFolderUiTimer();
-            _busy = false; ViewModel.CanCompare = _plugins.Diagnostics.Count == 0; ViewModel.CanCancel = false; Status.Activity = Lang.Get("activity_ready");
-        }
-    }
-
-    /// <summary>Runs on a thread-pool thread. Only enqueues work — never touches WPF objects.</summary>
-    private void OnDirectoryProgress(ComparisonProgress progress, CancellationToken token)
-    {
-        if (!_busy || token.IsCancellationRequested) return;
-        if (progress.PartialResult is { } partial && Directory.Exists(partial.LeftPath))
-        {
-            // Root (or rare full) snapshot: build tree off the UI thread, then ask dispatcher to bind.
-            int version = Interlocked.Increment(ref _folderSnapshotVersion);
-            try
-            {
-                var tree = FolderTree.Build(partial, token);
-                if (token.IsCancellationRequested || version != _folderSnapshotVersion) return;
-                Dispatcher.BeginInvoke(() =>
-                {
-                    if (!_busy || version != _folderSnapshotVersion) return;
-                    // A snapshot that replaces one already shown (a rare full one, mid-comparison) keeps
-                    // the open folders and the picks, as the finished result does.
-                    Folder.Show(tree, keepState: _tree is not null);
-                    _tree = tree;
-                    _folderResult = partial; _folderResultFinal = false;
-                    // Not ExportButton: the result handed over here is the root wave alone. A report of it
-                    // would look complete and hold the top folder only. It is enabled with the final result.
-                    ViewModel.CanOpenSelected = true;
-                    UpdateSummary();
-                }, DispatcherPriority.Background);
-            }
-            catch (OperationCanceledException) { return; }
-            catch (Exception) { /* ignore build races */ }
-        }
-        if (progress.Added is { Count: > 0 } added)
-        {
-            foreach (var item in added) _folderAdds.Enqueue(item);
-            _folderUiDirty = true;
-        }
-        if (progress.FileUpdate is { } update)
-        {
-            _folderUpdates.Enqueue(update);
-            _folderUiDirty = true;
-        }
-        if (progress.Path.StartsWith("scan:", StringComparison.Ordinal))
-        {
-            _folderProgressStatus = progress.Path == "scan:root"
-                ? Lang.Get("folder_scan_root")
-                : Lang.Get("folder_scan_progress", progress.Completed.ToString("N0"));
-            _folderProgressActivity = Lang.Get("activity_scanning");
-            _folderUiDirty = true;
-        }
-        else if (progress.Total > 0)
-        {
-            _folderProgressStatus = Lang.Get("folder_compare_progress", progress.Completed, progress.Total, progress.Path);
-            _folderProgressActivity = Lang.Get("activity_comparing");
-            _folderUiDirty = true;
-        }
-    }
-
-    private void StartFolderUiTimer()
-    {
-        StopFolderUiTimer();
-        _folderUiTimer = ViewModel.Dispatcher.Every(TimeSpan.FromMilliseconds(120), () => FlushFolderUi(force: false));
-    }
-
-    private void StopFolderUiTimer()
-    {
-        _folderUiTimer?.Dispose();
-        _folderUiTimer = null;
-    }
-
-    /// <summary>UI-thread only: apply a budgeted batch of adds/updates so input stays responsive.</summary>
-    private void FlushFolderUi(bool force)
-    {
-        if (!_folderUiDirty && !force && _folderAdds.IsEmpty && _folderUpdates.IsEmpty) return;
-        if (_folderProgressStatus.Length > 0) Status.Text = _folderProgressStatus;
-        if (_folderProgressActivity.Length > 0) Status.Activity = _folderProgressActivity;
-
-        if (_tree is null || _folderResult is null)
-        {
-            // Root tree not bound yet — keep dirty so queued adds flush after BeginInvoke binds it.
-            _folderUiDirty = !_folderAdds.IsEmpty || !_folderUpdates.IsEmpty || _folderUiDirty;
-            return;
-        }
-        _folderUiDirty = false;
-
-        int budget = force ? int.MaxValue : 400;
-        int changed = 0;
-        var batch = new List<FileComparison>();
-        while (budget > 0 && _folderAdds.TryDequeue(out var add))
-        {
-            batch.Add(add);
-            budget--;
-        }
-        if (batch.Count > 0)
-            changed += _tree.MergeAdded(batch, _folderResult.LeftPath, _folderResult.RightPath);
-        while (budget > 0 && _folderUpdates.TryDequeue(out var update))
-        {
-            if (_tree.ApplyFileUpdate(update, _folderResult.LeftPath, _folderResult.RightPath)) changed++;
-            budget--;
-        }
-        if (changed > 0 || force)
-        {
-            Folder.RefreshRows();
-            UpdateSummary();
-        }
-        // More work pending — keep dirty so the next tick continues.
-        if (!_folderAdds.IsEmpty || !_folderUpdates.IsEmpty) _folderUiDirty = true;
-    }
-
-    private async Task ApplyFinalFolderResult(ComparisonResult result, CancellationToken token)
-    {
-        _folderResult = result; _folderResultFinal = true;
-        // The finished comparison is another tree: the view model carries the open folders and each
-        // side's selection over to it by path.
-        var tree = await Task.Run(() => FolderTree.Build(result, token), token);
-        _tree = tree;
-        Folder.Show(tree, keepState: true);
-    }
-    /// <summary>File facts for the status bar: line counts, encoding and line-ending style per side.
-    /// Cleared on the folder tab so directory view does not keep the last file's stats/hunks.</summary>
-    private void UpdateFileStats()
-    {
-        if (!ViewModel.IsTextView || _leftBuffer is null || _rightBuffer is null)
-        {
-            Status.FileStats = "";
-            return;
-        }
-        static string Describe(IEditBuffer buffer) =>
-            Lang.Get("file_stats_lines", DocumentLines.Parse(buffer.Text).Count.ToString("N0"), buffer.Snapshot().Encoding.Name, buffer.NewLine == "\r\n" ? "CRLF" : buffer.NewLine == "\r" ? "CR" : "LF");
-        Status.FileStats = Lang.Get("file_stats", Describe(_leftBuffer), Describe(_rightBuffer));
-    }
-
-    private void UpdateSummary()
-    {
-        int files, equal, different, errors, pending;
-        if (ViewModel.IsTextView)
-        {
-            if (_fileResult is not { } fileResult) return;
-            files = fileResult.Files.Count(f => !f.IsDirectory);
-            equal = fileResult.Files.Count(f => !f.IsDirectory && f.Status == FileStatus.Equal);
-            different = fileResult.Files.Count(f => !f.IsDirectory && f.Status is FileStatus.Modified or FileStatus.LeftOnly or FileStatus.RightOnly);
-            errors = fileResult.Files.Count(f => !f.IsDirectory && f.Status == FileStatus.Error);
-            pending = fileResult.Files.Count(f => !f.IsDirectory && f.Status == FileStatus.Pending);
-        }
-        else if (_tree is { } tree)
-        {
-            // The folder view is counted from the tree. While a scan runs the result the window was handed is
-            // the root wave alone: counted from it, the line sat at the root's numbers until the scan ended.
-            (files, equal, different, errors, pending) = tree.Summarize();
-        }
-        else return;
-        Status.Text = Lang.Get("status_summary", files, equal, different, errors)
-            + (pending > 0 ? Lang.Get("status_pending_suffix", pending) : "");
-    }
-    private void CancelClick(object sender, RoutedEventArgs e) { _syncCancellation?.Cancel(); _comparisonCancellation?.Cancel(); _detailCancellation?.Cancel(); }
-    private async void SwapClick(object sender, RoutedEventArgs e)
-    {
-        if (_busy) return;
-        (LeftPath.Text, RightPath.Text) = (RightPath.Text, LeftPath.Text);
-        // Swapped sides go through the same validated commit as Enter: two files become a text tab
-        // (the folder comparison survives), anything else re-compares as the root comparison.
-        if (!string.IsNullOrWhiteSpace(LeftPath.Text) && !string.IsNullOrWhiteSpace(RightPath.Text)
-            && !string.Equals(LeftPath.Text, RightPath.Text, StringComparison.OrdinalIgnoreCase))
-            await CommitPathBarAsync();
-    }
-    private void SetView(bool text)
-    {
-        if (!text)
-        {
-            // Leaving the file view must drop the active text session; otherwise a later click
-            // on the same tab early-returns without RestoreSessionState and the path bar stays
-            // on directory roots (or the reverse leak after OpenFilePair).
-            if (_activeSession is { } current)
-            {
-                SaveSessionState(current);
-                _activeSession = null;
-            }
-            foreach (var session in _textSessions)
-                if (TabButtonOf(session) is { } btn) btn.IsChecked = false;
-        }
-        ViewModel.IsTextView = text;
-        SyncViewChrome();
-    }
-
-    /// <summary>Keeps shared chrome (path bar, toolbar enablement, status strip) aligned with
-    /// FolderView vs TextView. File tabs overwrite paths/hunks; returning to the folder tab
-    /// must restore directory roots and clear file-only indicators.</summary>
-    private void SyncViewChrome()
-    {
-        bool text = ViewModel.IsTextView;
-        if (!text)
-        {
-            FolderTab.IsChecked = true;
-            RestoreFolderPathBar();
-            Status.Hunk = "";
-            Status.FileStats = "";
-        }
-        ViewModel.CanOpenSelected = !text && _folderResult is not null;
-        ViewModel.CanNavigateFiles = text && _folderResult is not null;
-        // Only a whole comparison is exported: while a scan runs — and after one was cancelled — the folder
-        // result is the root wave alone.
-        ViewModel.CanExport = text ? _fileResult is not null : _folderResultFinal;
-        UpdateSummary();
-        UpdateFileStats();
-        UpdateEditState();
-        if (!text) UpdateFolderSelectionStatus();   // back on the Folder tab: describe the selection again
-    }
-    /// <summary>The folder view computed its rows again — a filter, a folder opened or closed, a
-    /// scan found more, another tree. The lists take the new rows and keep their row visuals: each
-    /// one only points at the node now at its position.</summary>
-    private void FolderRowsChanged(object? sender, EventArgs e)
-    {
-        LeftFolders.SetRows(Folder.Rows); RightFolders.SetRows(Folder.Rows);
-        UpdateFolderSummary();
-        if (Folder.FilterError is not null)
-            Status.Text = Lang.Text(Folder.FilterError);
-    }
-    /// <summary>A changed filter starts a new result at the top; the rows changing for other
-    /// reasons (a scan, a folder opened) must not pull the user back up.</summary>
-    private void ScrollFoldersToTop()
-    {
-        LeftFolders.ScrollToTop(); RightFolders.ScrollToTop();
-    }
-    private void FolderSelectionChanged(object? sender, EventArgs e)
-    {
-        if (_syncFolderSelection) return;
-        // The status line belongs to the view on screen. Folder selection also changes while a text
-        // tab is active (grids re-bound on a language switch, refreshes); that must not replace the
-        // text tab's status with a folder row description.
-        if (ViewModel.IsFolderView) UpdateFolderSelectionStatus();
-    }
-
-    private void UpdateFolderSelectionStatus()
-    {
-        FolderNode? left = Folder.Left.Primary, right = Folder.Right.Primary;
-        if (FolderOpenPlan.IsCrossPair(left, right))
-            Status.Text = Lang.Get("status_will_compare", left!.Name, right!.Name);
-        else if (left is FolderNode node || right is FolderNode)
-            Status.Text = (left ?? right)!.Description;
-    }
-
-    private void FolderScrolled(object sender, ScrollChangedEventArgs e)
-    {
-        if (!_ready || _syncFolderScroll || e.VerticalChange == 0 || e.OriginalSource is not ScrollViewer source) return;
-        var target = FindChild<ScrollViewer>(ReferenceEquals(sender, LeftFolders) ? RightFolders : LeftFolders);
-        if (target is null) return;
-        _syncFolderScroll = true; target.ScrollToVerticalOffset(source.VerticalOffset); _syncFolderScroll = false;
-    }
-    private void OpenSelectedClick(object sender, RoutedEventArgs e) => Folder.RequestOpen();
-
-    /// <summary>Opens what the folder view asked for, as <see cref="FolderOpenPlan"/> decided: two
-    /// files picked on the two sides are compared with each other, one file opens by its own path.
-    /// A folder picked alone never comes here — the view model opens and closes it itself.</summary>
-    private async Task OpenFolderPlanAsync(FolderOpenPlan plan)
-    {
-        if (plan.Open == FolderOpen.Pair) await OpenFilePair(plan.Left!, plan.Right!);
-        else if (plan.Open == FolderOpen.OneFile) await OpenNode(plan.Left!);
-    }
-
-    private async Task OpenNode(FolderNode node)
-    {
-        if (_folderResult is null) return;
-        string left = Path.Combine(_folderResult.LeftPath, node.RelativePath);
-        string right = Path.Combine(_folderResult.RightPath, node.RelativePath);
-        await OpenFilePair(node, node, left, right, pairedSamePath: true);
-    }
-
-    private async Task OpenFilePair(FolderNode leftNode, FolderNode rightNode)
-    {
-        if (_folderResult is null) return;
-        string left = Path.Combine(_folderResult.LeftPath, leftNode.RelativePath);
-        string right = Path.Combine(_folderResult.RightPath, rightNode.RelativePath);
-        await OpenFilePair(leftNode, rightNode, left, right, pairedSamePath: false);
-    }
-
-    private async Task OpenFilePair(FolderNode leftNode, FolderNode rightNode, string left, string right, bool pairedSamePath)
-    {
-        if (_folderResult is null || leftNode.IsDirectory || rightNode.IsDirectory) return;
-        bool loaded = await LoadFilePairAsync(left, right,
-            relativePath: pairedSamePath ? leftNode.RelativePath : leftNode.Name + " ↔ " + rightNode.Name,
-            knownError: pairedSamePath ? leftNode.File : null, sourceNode: leftNode);
-        if (!loaded || !pairedSamePath) return;
-        _syncFolderSelection = true;   // the status line stays on what it says: the selection did not move by hand
-        Folder.Left.Select(leftNode); Folder.Right.Select(leftNode);
-        _syncFolderSelection = false;
-    }
-
-    /// <summary>Compares one file pair and shows it as a text tab — reusing the tab already open
-    /// for that pair, or the active blank tab. The folder comparison is left untouched, so a pair
-    /// typed into the path bar never wipes the Folder tab. Returns false when the user cancelled the
-    /// unsaved-edits prompt or the load failed; the tab shown before is then put back on screen.</summary>
-    private async Task<bool> LoadFilePairAsync(string left, string right, string relativePath, FileComparison? knownError, FolderNode? sourceNode)
-    {
-        if (_busy || _folderResult is null || _rootRequest is null) return false;
-        if (!await CanLeaveEdits()) return false;
-        var previous = _activeSession;
-        // The tab being left keeps its own identity: the boxes may already hold the incoming pair.
-        if (previous is not null) SaveSessionState(previous, adoptBoxes: false);
-        ClearEditors();
-        _detailCancellation?.Cancel();
-        var cancellation = new CancellationTokenSource(); _detailCancellation = cancellation;
-        var token = cancellation.Token;
-        var request = _rootRequest;
-        _currentNode = sourceNode; _textFile = null; _fileResult = null; _presentation = null;
-        LeftCode.SetRows([]); RightCode.SetRows([]); Overview.SetPresentation(null);
-        HexHost.Visibility = Visibility.Collapsed; PictureHost.Visibility = Visibility.Collapsed;
-        Status.EmptyMessage = Lang.Get("text_loading"); TextEmptyState.Visibility = Visibility.Visible;
-        ViewModel.CanCancel = true; Status.Activity = Lang.Get("activity_loading_file");
-        string? empty = null;
-        bool loaded = false, superseded = false;
-        try
-        {
-            bool leftMissing = !File.Exists(left);
-            bool rightMissing = !File.Exists(right);
-            if (leftMissing && rightMissing) throw new InvalidOperationException(Lang.Get("status_both_missing"));
-            ComparisonResult result;
-            if (knownError is { Status: FileStatus.Error })
-                result = new(left, right, "files", request.AlgorithmId, [knownError], []);
-            else
-            {
-                if (leftMissing || rightMissing) empty = Path.GetTempFileName();
-                var fileRequest = request with
-                {
-                    LeftPath = leftMissing ? empty! : left,
-                    RightPath = rightMissing ? empty! : right,
-                };
-                result = await Task.Run(() => _engine.CompareAsync(fileRequest, "files", cancellationToken: token), token);
-                var file = result.Files.Single() with { RelativePath = relativePath };
-                if (leftMissing) file = file with { Status = FileStatus.RightOnly };
-                else if (rightMissing) file = file with { Status = FileStatus.LeftOnly };
-                result = result with { LeftPath = left, RightPath = right, Files = [file] };
-            }
-            token.ThrowIfCancellationRequested();
-            _fileResult = result; _textFile = result.Files.Single();
-            SetTextHeaders(left, right, _textFile);
-            await RebuildPresentation(token);
-            await AttachEditors(leftMissing ? empty! : left, rightMissing ? empty! : right, token);
-            LeftPath.Text = left; RightPath.Text = right;
-            RememberCommittedPaths(left, right);
-            var session = FindOrAdoptSession(left, right);
-            session.SourceNode = sourceNode;
-            SaveSessionState(session);
-            ActivateTextSession(session);
-            if (_textFile is { IsBinary: true }) BindBinaryView(session);
-            ViewModel.CanExport = true; UpdateSummary(); LeftCode.Focus();
-            loaded = true;
-        }
-        catch (OperationCanceledException)
-        {
-            if (ReferenceEquals(_detailCancellation, cancellation)) Status.EmptyMessage = Lang.Get("load_cancelled");
-        }
-        catch (Exception ex)
-        {
-            if (!token.IsCancellationRequested) { Status.EmptyMessage = Lang.Get("status_load_file_failed", Lang.Text(ex.Message)); Status.Text = Status.EmptyMessage; }
-        }
-        finally
-        {
-            superseded = !ReferenceEquals(_detailCancellation, cancellation) && token.IsCancellationRequested;
-            if (empty is not null) try { File.Delete(empty); } catch (IOException) { }
-            if (ReferenceEquals(_detailCancellation, cancellation)) { _detailCancellation = null; ViewModel.CanCancel = false; Status.Activity = Lang.Get("activity_ready"); }
-            cancellation.Dispose();
-        }
-        // A failed load must not leave the tab that was on screen blank: put its content back; the
-        // reason stays in the status bar. (Not when a newer load superseded this one — that load
-        // owns the panes now.)
-        if (!loaded && !superseded && previous is not null && ReferenceEquals(previous, _activeSession))
-        {
-            string reason = Status.Text;
-            await RestoreSessionStateAsync(previous);
-            Status.Text = reason;
-        }
-        return loaded;
-    }
-    private void SetTextHeaders(string left, string right, FileComparison file)
-    {
-        LeftFileTitle.Text = left; LeftFileTitle.ToolTip = left; RightFileTitle.Text = right; RightFileTitle.ToolTip = right;
-        UpdateTextHeaders(file);
-        // Tab titles are owned by session create/activate — do not rewrite the previous
-        // tab's title while a new file is still loading.
-    }
-    /// <summary>Line counts under the file titles; recomputed when the language changes.</summary>
-    private void UpdateTextHeaders(FileComparison? file)
-    {
-        if (file is null) { LeftFileInfo.Text = ""; RightFileInfo.Text = ""; return; }
-        LeftFileInfo.Text = file.Status == FileStatus.RightOnly ? Lang.Get("status_file_right_only") : Lang.Get("status_lines_left", file.Lines.Count(l => l.LeftLine is not null));
-        RightFileInfo.Text = file.Status == FileStatus.LeftOnly ? Lang.Get("status_file_right_only") : Lang.Get("status_lines_right", file.Lines.Count(l => l.RightLine is not null));
-    }
-    /// <summary>Empty-state text and the hint line under the panes, both derived from the current
-    /// file; plugin notes are routed through Lang.Text so they follow the UI language.</summary>
-    private void RefreshFileMessages()
-    {
-        if (_textFile is not { } file) { Status.Detail = ""; Status.EmptyMessage = ""; return; }
-        Status.EmptyMessage = file.Status == FileStatus.Error ? (file.Note is { } error ? Lang.Text(error) : Lang.Get("file_read_error"))
-            : file.IsBinary ? Lang.Get("binary_no_text", file.Note is { } note ? Lang.Text(note) : "")
-            : Lang.Get("empty_file");
-        Status.Detail = (file.IsApproximate ? Lang.Get("approx_align_prefix") : "")
-            + (file.Note is { } detail ? Lang.Text(detail) : Lang.Get("detail_nav_hint"));
-    }
-    /// <summary>The difference counter left of the status message, for text, hex and picture views alike.</summary>
-    private void RefreshHunkLabel()
-    {
-        if (_presentation is { } presentation)
-            Status.Hunk = _currentHunk >= 0 && _currentHunk < presentation.Hunks.Count
-                ? Lang.Get("hunks_index", _currentHunk + 1, presentation.Hunks.Count)
-                : Lang.Get("hunks_count", presentation.Hunks.Count);
-        else if (PictureHost.Visibility == Visibility.Visible && _textFile?.Note is { } pictureNote) Status.Hunk = Lang.Text(pictureNote);
-        else if (HexHost.Visibility == Visibility.Visible && _textFile?.BinaryDiffs is { } diffs) Status.Hunk = Lang.Get("byte_diffs", diffs.Count);
-        else Status.Hunk = "";
-    }
-    private static readonly HashSet<string> PictureExtensions = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".bmp", ".gif" };
-
-    /// <summary>Routes the current file's extension to a syntax highlighter from the
-    /// IFileTypeProvider plugins and installs it on both DiffPanes.</summary>
-    private void UpdateSyntaxHighlighter()
-    {
-        string? path = _textFile?.RelativePath is { } rel ? rel : _activeSession?.LeftPath;
-        if (string.IsNullOrWhiteSpace(path)) { LeftCode.SyntaxHighlighter = RightCode.SyntaxHighlighter = null; return; }
-        string extension = System.IO.Path.GetExtension(path);
-        // Priority 1: ISyntaxGrammar plugins (declarative grammar JSON files, VS Code-style).
-        var grammar = _plugins.GetAll<ISyntaxGrammar>()
-            .FirstOrDefault(g => g.Extensions.Contains(extension, StringComparer.OrdinalIgnoreCase));
-        if (grammar is not null)
-        {
-            LeftCode.SyntaxHighlighter = RightCode.SyntaxHighlighter = line => grammar.Tokenize(line, extension) ?? [];
-            return;
-        }
-        // Priority 2: IFileTypeProvider.HighlightLine (for plugins that implement their own tokenizing).
-        var provider = _plugins.GetAll<IFileTypeProvider>()
-            .FirstOrDefault(p => p.Extensions.Contains(extension, StringComparer.OrdinalIgnoreCase));
-        if (provider is not null)
-        {
-            LeftCode.SyntaxHighlighter = RightCode.SyntaxHighlighter = line => provider.HighlightLine(line) ?? [];
-            return;
-        }
-        // Priority 3: DiffPane's built-in C-style regex (fallback).
-        LeftCode.SyntaxHighlighter = RightCode.SyntaxHighlighter = null;
-    }
-
-    private async Task RebuildPresentation(CancellationToken token = default, bool preservePosition = false)
-    {
-        var file = _textFile; if (file is null) return;
-        UpdateSyntaxHighlighter();
-        if (file.IsBinary)
-        {
-            if (PictureExtensions.Contains(Path.GetExtension(_fileResult?.LeftPath ?? ""))) await ShowPictureAsync(file);
-            else await ShowHexAsync(token);
-            RefreshFileMessages(); RefreshHunkLabel();
-            return;
-        }
-        HexHost.Visibility = Visibility.Collapsed; PictureHost.Visibility = Visibility.Collapsed;
-        if (PresentationBox.SelectedItem is not ITextPresentation presenter) throw new InvalidOperationException(Lang.Get("status_no_presentation"));
-        long version = _presentationVersion;   // session manages version increments internally
-        int context = TextFilter.SelectedIndex switch { 1 => 0, 2 => 3, _ => -1 };
-        var presentation = await Task.Run(() => presenter.Build(file.Lines, context, token), token);
-        token.ThrowIfCancellationRequested();
-        if (version != _presentationVersion || !ReferenceEquals(file, _textFile)) return;
-        _presentation = presentation; _currentHunk = -1;
-        _syncText = true; LeftCode.SetRows(presentation.Rows, !preservePosition); RightCode.SetRows(presentation.Rows, !preservePosition); _syncText = false;
-            Overview.SetPresentation(presentation); UpdateOverview();
-            RefreshFileMessages(); RefreshHunkLabel();
-            UpdateEditState(); UpdateFileStats();
-            TextEmptyState.Visibility = presentation.Rows.Count == 0 && _leftBuffer is null ? Visibility.Visible : Visibility.Collapsed;
-    }
-    /// <summary>Binary files render as a virtualized side-by-side hex dump with the differing
-    /// bytes colored; the view loads at most 16&nbsp;MB per side.</summary>
-    private async Task ShowHexAsync(CancellationToken token)
-    {
-        var file = _textFile!;
-        var result = _fileResult!;
-        const long limit = 16L << 20;
-        try
-        {
-            Task<byte[]> Read(string path) => Task.Run(async () =>
-            {
-                await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-                var data = new byte[Math.Min(stream.Length, limit)];
-                await stream.ReadExactlyAsync(data, token);
-                return data;
-            }, token);
-            byte[] left = await Read(result.LeftPath), right = await Read(result.RightPath);
-            token.ThrowIfCancellationRequested();
-            Hex.SetContent(left, right, file.BinaryDiffs!, editablePath: result.LeftPath);
-            PictureHost.Visibility = Visibility.Collapsed;   // one binary pane at a time, whichever tab is active
-            HexHost.Visibility = Visibility.Visible;
-            if (file.BinaryDiffs!.Count > 0)
-                Hex.SetVerticalOffset(Math.Max(0, file.BinaryDiffs[0].Offset / 16 * Hex.RowHeight - 120));
-            Status.Text = Lang.Get("status_hex_mode");
-            // Patch export and offset navigation via the hex view.
-            Hex.MouseRightButtonUp -= HexContextMenu;
-            Hex.MouseRightButtonUp += HexContextMenu;
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            HexHost.Visibility = Visibility.Collapsed;
-            Status.Text = Lang.Get("status_hex_load_failed", Lang.Text(ex.Message));
-        }
-    }
-
-    private void HexContextMenu(object sender, MouseButtonEventArgs e)
-    {
-        var menu = new ContextMenu();
-        var export = new MenuItem { Header = Lang.Get("hex_export_report") };
-        export.Click += (_, _) =>
-        {
-            var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "Text report|*.txt", FileName = "binary-patch.txt" };
-            if (dialog.ShowDialog(this) == true)
-                try { System.IO.File.WriteAllText(dialog.FileName, Hex.ExportPatch()); Status.Text = Lang.Get("status_report_saved", dialog.FileName); }
-                catch (Exception ex) { Status.Text = Lang.Get("status_export_failed", Lang.Text(ex.Message)); }
-        };
-        menu.Items.Add(export);
-        var goTo = new MenuItem { Header = Lang.Get("hex_goto_offset") };
-        goTo.Click += (_, _) => HexGoToOffset();
-        menu.Items.Add(goTo);
-        menu.PlacementTarget = Hex;
-        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
-        menu.IsOpen = true;
-    }
-
-    private void HexGoToOffset()
-    {
-        if (!Hex.HasContent) return;
-        string? input = PromptLineNumber((int)Math.Min(Hex.Rows * 16, int.MaxValue));
-        if (input is null) return;
-        if (input.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && long.TryParse(input[2..], System.Globalization.NumberStyles.HexNumber, null, out long hexOffset))
-            Hex.GoToOffset(hexOffset);
-        else if (long.TryParse(input, out long decOffset))
-            Hex.GoToOffset(decOffset);
-        else Status.Text = Lang.Get("status_bad_offset");
-    }
-
-    /// <summary>Pictures render side by side; when dimensions match, differing pixels are
-    /// overlaid in translucent red on the right image (up to 4096² pixels).</summary>
-    private async Task ShowPictureAsync(FileComparison file)
-    {
-        var result = _fileResult!;
-        try
-        {
-            var left = LoadPicture(result.LeftPath);
-            var right = LoadPicture(result.RightPath);
-            LeftPicture.Source = left;
-            RightPicture.Source = right;
-            if (file.Status != FileStatus.Equal && left.PixelWidth == right.PixelWidth && left.PixelHeight == right.PixelHeight
-                && (long)left.PixelWidth * left.PixelHeight <= 4096L * 4096L)
-            {
-                WriteableBitmap overlay = await Task.Run(() => OverlayDifference(left, right));
-                RightPicture.Source = overlay;
-            }
-            HexHost.Visibility = Visibility.Collapsed;
-            PictureHost.Visibility = Visibility.Visible;
-            Status.Text = Lang.Get("status_picture_mode");
-        }
-        catch (Exception ex)
-        {
-            PictureHost.Visibility = Visibility.Collapsed;
-            Status.Text = Lang.Get("status_picture_failed", Lang.Text(ex.Message));
-        }
-    }
-
-    private static BitmapImage LoadPicture(string path)
-    {
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.UriSource = new Uri(path);
-        image.EndInit();
-        image.Freeze();
-        return image;
-    }
-
-    private static WriteableBitmap OverlayDifference(BitmapSource left, BitmapSource right)
-    {
-        int width = left.PixelWidth, height = left.PixelHeight, stride = width * 4;
-        var a = new byte[stride * height];
-        var b = new byte[stride * height];
-        left.CopyPixels(a, stride, 0);
-        right.CopyPixels(b, stride, 0);
-        var pixels = new int[width * height];
-        right.CopyPixels(pixels, stride, 0);
-        int changed = 0;
-        for (int i = 0; i < pixels.Length; i++)
-        {
-            int o = i * 4;
-            if (a[o] == b[o] && a[o + 1] == b[o + 1] && a[o + 2] == b[o + 2]) continue;
-            pixels[i] = unchecked((int)0x46FF2020);   // translucent red over the right image
-            changed++;
-        }
-        var overlay = new WriteableBitmap(right);
-        overlay.WritePixels(new Int32Rect(0, 0, width, height), pixels, stride, 0);
-        overlay.Freeze();
-        return overlay;
-    }
-
-    private async void TextFilterChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (!_ready || _textFile is null) return;
-        try { await RebuildPresentation(); } catch (Exception ex) { Status.Text = Lang.Text(ex.Message); }
-    }
     private void CodeScrolled(DiffPane source)
     {
         if (_syncText) return;
         var other = ReferenceEquals(source, LeftCode) ? RightCode : LeftCode;
         _syncText = true;
         other.SetVerticalOffset(source.VerticalOffset);
-        if (LockHorizontal.IsChecked == true) other.SetHorizontalOffset(source.HorizontalOffset);
+        if (Text.LockHorizontal) other.SetHorizontalOffset(source.HorizontalOffset);
         _syncText = false; UpdateOverview();
+        // Where each pane is scrolled belongs to the tab on screen: the view model restores it when the tab is shown again.
+        if (Text.Session is { } session) { session.LeftVOffset = LeftCode.VerticalOffset; session.RightVOffset = RightCode.VerticalOffset; }
     }
+
     private void UpdateOverview()
     {
-        if (_presentation is null || _presentation.Rows.Count == 0) return;
-        int first = Math.Clamp(LeftCode.FirstVisibleRow, 0, _presentation.Rows.Count - 1);
-        int last = Math.Clamp(LeftCode.LastVisibleRow, 0, _presentation.Rows.Count - 1);
-        Overview.SetViewport(_presentation.Rows[first].SourceIndex, _presentation.Rows[last].SourceIndex);
+        if (Text.Presentation is not { Rows.Count: > 0 } presentation) return;
+        int first = Math.Clamp(LeftCode.FirstVisibleRow, 0, presentation.Rows.Count - 1);
+        int last = Math.Clamp(LeftCode.LastVisibleRow, 0, presentation.Rows.Count - 1);
+        Overview.SetViewport(presentation.Rows[first].SourceIndex, presentation.Rows[last].SourceIndex);
     }
-    private void CodeSelected(int index, DiffPane? source = null)
+
+    private void SyncRowFrom(EditSide side)
     {
-        if (!ReferenceEquals(source, LeftCode)) LeftCode.SelectRow(index, false);
-        if (!ReferenceEquals(source, RightCode)) RightCode.SelectRow(index, false);
-        if (_presentation is not null && index >= 0 && index < _presentation.Rows.Count)
+        int row = Pane(side).SelectedRow;
+        LeftCode.SelectRow(row, false); RightCode.SelectRow(row, false);
+        Text.SelectRow(row);
+    }
+
+    // ── the view model's requests ──
+
+    private void AttachPaneBuffers()
+    {
+        LeftCode.AttachBuffer(Text.LeftBuffer); RightCode.AttachBuffer(Text.RightBuffer);
+    }
+
+    private void ClearPanes()
+    {
+        LeftCode.SetRows([]); RightCode.SetRows([]); Overview.SetPresentation(null);
+        ((IBinaryViewHost)this).HideBinary();
+    }
+
+    private void ApplyCaret(CaretRequest request)
+    {
+        DiffPane pane = Pane(request.Side);
+        if (request.Focus) pane.Focus();
+        pane.SetCaret(request.Offset, request.Extend);
+    }
+
+    private void Focus(FocusTarget target)
+    {
+        switch (target)
         {
-            _currentHunk = _presentation.Rows[index].HunkId;
-            Status.Hunk = _currentHunk >= 0 ? Lang.Get("hunks_index", _currentHunk + 1, _presentation.Hunks.Count) : Lang.Get("hunks_count", _presentation.Hunks.Count);
+            case FocusTarget.Find: FindBox.Focus(); FindBox.SelectAll(); break;
+            case FocusTarget.Replace: ReplaceBox.Focus(); ReplaceBox.SelectAll(); break;
+            case FocusTarget.FolderSearch: FolderSearch.Focus(); FolderSearch.SelectAll(); break;
+            case FocusTarget.LeftPane: LeftCode.Focus(); break;
+            case FocusTarget.RightPane: RightCode.Focus(); break;
+            case FocusTarget.LeftPath: LeftPath.Focus(); break;
+            case FocusTarget.RightPath: RightPath.Focus(); break;
         }
-        else _currentHunk = -1;
-        UpdateEditState();
     }
-    private void NavigateSource(int source)
+
+    /// <summary>With more tabs than fit, the strip scrolls sideways: bring the tab that just became
+    /// active into view (after the layout pass that positions it).</summary>
+    private void BringActiveTabIntoView()
     {
-        if (_presentation is null || _presentation.Rows.Count == 0) return;
-        int row = 0;
-        for (int i = 0; i < _presentation.Rows.Count; i++) { if (_presentation.Rows[i].SourceIndex > source) break; row = i; }
-        LeftCode.SelectRow(row); RightCode.SelectRow(row); CodeSelected(row); LeftCode.Focus();
-    }
-    private void PreviousDiff(object sender, RoutedEventArgs e) => NavigateHunk(-1);
-    private void NextDiff(object sender, RoutedEventArgs e) => NavigateHunk(1);
-    private void NavigateHunk(int direction)
-    {
-        if (ViewModel.IsFolderView)
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            var changed = FolderRows.Where(n => !n.IsDirectory && n.Status != FileStatus.Equal).ToArray();
-            if (changed.Length == 0) return;
-            int index = Array.IndexOf(changed, LeftFolders.SelectedItem as FolderNode);
-            if (index < 0) index = direction > 0 ? -1 : 0;
-            var node = changed[(index + direction + changed.Length) % changed.Length];
-            LeftFolders.SelectedItem = node; LeftFolders.ScrollIntoView(node); RightFolders.ScrollIntoView(node); return;
-        }
-        if (_presentation is null || _presentation.Hunks.Count == 0) return;
-        int count = _presentation.Hunks.Count;
-        int target = _currentHunk < 0 ? direction > 0 ? 0 : count - 1 : (_currentHunk + direction + count) % count;
-        NavigateSource(_presentation.Hunks[target].StartRow);
+            if (TabList.SelectedItem is { } selected && TabList.ItemContainerGenerator.ContainerFromItem(selected) is ListBoxItem container)
+                container.BringIntoView();
+        }));
     }
-    private async void PreviousFile(object sender, RoutedEventArgs e) => await NavigateFile(-1);
-    private async void NextFile(object sender, RoutedEventArgs e) => await NavigateFile(1);
-    private async Task NavigateFile(int direction)
+
+    private void ApplyTextSettings()
     {
-        var files = FolderRows.Where(n => !n.IsDirectory).ToArray(); if (files.Length == 0) return;
-        int index = Array.IndexOf(files, _currentNode);
-        if (index < 0) index = direction > 0 ? -1 : 0;
-        var node = files[(index + direction + files.Length) % files.Length];
-        await OpenNode(node);
+        LeftCode.WrapLines = RightCode.WrapLines = Text.WordWrap;
+        LeftCode.ShowEndings = RightCode.ShowEndings = Text.ShowEndings;
+        LeftCode.SyntaxHighlighter = RightCode.SyntaxHighlighter = Text.SyntaxHighlighter;
+    }
+
+    /// <summary>The view model's display state changed: what only a control can do with it is done here.</summary>
+    private void TextPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(TextViewModel.WordWrap):
+                LeftCode.WrapLines = RightCode.WrapLines = Text.WordWrap; break;
+            case nameof(TextViewModel.ShowEndings):
+                LeftCode.ShowEndings = RightCode.ShowEndings = Text.ShowEndings;
+                LeftCode.InvalidateVisual(); RightCode.InvalidateVisual(); break;
+            case nameof(TextViewModel.CodeFontSize):
+                _syncText = true; LeftCode.Zoom(Text.CodeFontSize); RightCode.Zoom(Text.CodeFontSize); _syncText = false; UpdateOverview(); break;
+            case nameof(TextViewModel.SyntaxHighlighter):
+                LeftCode.SyntaxHighlighter = RightCode.SyntaxHighlighter = Text.SyntaxHighlighter; break;
+            case nameof(TextViewModel.IsReplaceVisible):
+                if (Text.IsReplaceVisible) { ReplaceBox.Focus(); ReplaceBox.SelectAll(); } break;
+            case nameof(TextViewModel.IsOverUnder):
+                ArrangeLayout(Text.IsOverUnder); break;
+            case nameof(TextViewModel.IsAwaitingAlignTarget):
+                WireAlignTarget(); break;
+        }
+    }
+
+    private void ApplyTheme()
+    {
+        Controls.Theme.SetDark(ViewModel.Theme.IsDark);
+        Background = Controls.Theme.WindowBackground;
+        LeftCode.InvalidateVisual(); RightCode.InvalidateVisual();
+    }
+
+    /// <summary>Applies the active language to the whole window: everything declared in XAML (Loc keys),
+    /// the folder rows (their tooltips read the language at binding time), and — through the view
+    /// model, on Lang.Changed — every text computed from state.</summary>
+    private void LocalizeUI()
+    {
+        Loc.Apply(this);
+        LeftFolders.Refresh(); RightFolders.Refresh();
     }
 
     /// <summary>Surfaces grammar/theme/language file load errors to the user instead of silently
     /// skipping them — each engine reports file, line, column so problems are immediately fixable.</summary>
     private void ReportDeclarativeFileIssues()
     {
-        var issues = new List<string>();
-        // Grammar files (via ISyntaxGrammar.LoadDiagnostics — works for any syntax plugin)
-        foreach (var grammar in _plugins.GetAll<ISyntaxGrammar>())
-            issues.AddRange(grammar.LoadDiagnostics);
-        // Language packs
-        issues.AddRange(Lang.LoadDiagnostics);
-        // Theme files
+        var issues = new List<string>(ViewModel.DeclarativeIssues);
         issues.AddRange(Controls.Theme.LoadDiagnostics);
-        if (issues.Count > 0)
-        {
-            string joined = string.Join("\n  ", issues);
-            Status.Text = Lang.Get("status_declarative_failed", issues.Count);
-            MessageBox.Show(this, Lang.Get("dlg_declarative_body", joined), Lang.Get("dlg_declarative_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+        if (issues.Count == 0) return;
+        ViewModel.Status.Text = Lang.Get("status_declarative_failed", issues.Count);
+        ViewModel.Dialogs.Inform(Lang.Get("dlg_declarative_body", string.Join("\n  ", issues)), Lang.Get("dlg_declarative_title"), DialogIcon.Warning);
     }
 
-    private void ThemeToggleClick(object sender, RoutedEventArgs e)
+    /// <summary>Reports a rejected path where it happened: status bar plus a tooltip that opens at
+    /// once on the offending box (a status line at the bottom of the window is easy to miss).</summary>
+    private void ShowPathError(TextBox box, string reason)
     {
-        ModularDiff.Gui.Controls.Theme.SetDark(ModularDiff.Gui.Controls.Theme.CurrentName != "Dark");
-        ThemeToggle.Content = ModularDiff.Gui.Controls.Theme.CurrentName == "Dark" ? "\uE708" : "\uE706";
-        Background = ModularDiff.Gui.Controls.Theme.WindowBackground;
-        LeftCode.InvalidateVisual(); RightCode.InvalidateVisual();
-        Status.Text = ModularDiff.Gui.Controls.Theme.CurrentName == "Dark"
-            ? Lang.Get("status_dark_on")
-            : Lang.Get("status_dark_off");
+        ViewModel.Status.Text = reason;
+        var hint = (ToolTip)FindResource("PathErrorTip");
+        hint.Content = reason;
+        hint.PlacementTarget = box;
+        box.Focus(); box.SelectAll();
+        hint.IsOpen = true;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+        timer.Tick += (_, _) => { timer.Stop(); hint.IsOpen = false; };
+        timer.Start();
     }
 
-    private void ShowEolClick(object sender, RoutedEventArgs e)
-    { LeftCode.ShowEndings = RightCode.ShowEndings = ShowEol.IsChecked == true; LeftCode.InvalidateVisual(); RightCode.InvalidateVisual(); }
-    private void WrapChanged(object sender, RoutedEventArgs e)
+    // ── manual alignment: "Align with…" waits for a click on the other pane ──
+
+    private void WireAlignTarget()
     {
-        bool wrap = WrapToggle.IsChecked == true;
-        LeftCode.WrapLines = RightCode.WrapLines = wrap;
-    }
-    private async void FindNextClick(object sender, RoutedEventArgs e) => await FindNext();
-    private async void FindKeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Enter) { e.Handled = true; await FindNext(); } }
-    private async Task FindNext()
-    {
-        if (_textFile is null || FindBox.Text.Length == 0) return;
-        if (TextFilter.SelectedIndex != 0) { _ready = false; TextFilter.SelectedIndex = 0; _ready = true; await RebuildPresentation(); }
-        if (_presentation is null || _presentation.Rows.Count == 0) return;
-        int count = _presentation.Rows.Count, selected = LeftCode.SelectedRow;
-        for (int step = 1; step <= count; step++)
-        {
-            int index = (selected + step + count) % count; var row = _presentation.Rows[index];
-            if (row.Left?.Text.Contains(FindBox.Text, StringComparison.OrdinalIgnoreCase) == true || row.Right?.Text.Contains(FindBox.Text, StringComparison.OrdinalIgnoreCase) == true)
-            { LeftCode.SelectRow(index); RightCode.SelectRow(index); CodeSelected(index); Status.Text = Lang.Get("status_found_query", FindBox.Text); return; }
-        }
-        Status.Text = Lang.Get("status_not_found_query", FindBox.Text);
+        LeftCode.MouseLeftButtonUp -= AlignTargetClicked;
+        RightCode.MouseLeftButtonUp -= AlignTargetClicked;
+        if (!Text.IsAwaitingAlignTarget) return;
+        DiffPane target = Text.AlignSourceSide == EditSide.Left ? RightCode : LeftCode;
+        target.MouseLeftButtonUp += AlignTargetClicked;
     }
 
-    private async void ReplaceKeyDown(object sender, KeyEventArgs e)
+    private void AlignTargetClicked(object sender, MouseButtonEventArgs e)
     {
-        if (e.Key == Key.Enter) { e.Handled = true; await ReplaceNext(); }
-        else if (e.Key == Key.Escape) { e.Handled = true; ReplaceToggle.IsChecked = false; }
-    }
-    private async void ReplaceOneClick(object sender, RoutedEventArgs e) => await ReplaceNext();
-    private async Task ReplaceNext()
-    {
-        var pane = _activePane ?? LeftCode;
-        if (pane.Buffer is null) { Status.Text = Lang.Get("status_readonly_file"); return; }
-        if (FindBox.Text.Length == 0) { Status.Text = Lang.Get("status_enter_find"); return; }
-        string text = pane.Buffer.Text;
-        int from = Math.Min(Math.Max(pane.CaretOffset, 0), text.Length);
-        int index = text.IndexOf(FindBox.Text, from, StringComparison.OrdinalIgnoreCase);
-        if (index < 0) index = text.IndexOf(FindBox.Text, StringComparison.OrdinalIgnoreCase);
-        if (index < 0) { Status.Text = Lang.Get("status_not_found_query", FindBox.Text); return; }
-        pane.Focus();
-        pane.SetCaret(index, false, false);
-        pane.SetCaret(index + FindBox.Text.Length, true, false);
-        pane.ReplaceSelection(ReplaceBox.Text, "Replace");
-        await _editTask;
-        Status.Text = Lang.Get("status_replaced_one", FindBox.Text, ReplaceBox.Text);
-    }
-    private async void ReplaceAllClick(object sender, RoutedEventArgs e)
-    {
-        var pane = _activePane ?? LeftCode;
-        if (pane.Buffer is null) { Status.Text = Lang.Get("status_readonly_file"); return; }
-        if (FindBox.Text.Length == 0) { Status.Text = Lang.Get("status_enter_find"); return; }
-        string text = pane.Buffer.Text;
-        var builder = new StringBuilder(text.Length);
-        int at = 0, count = 0;
-        while (true)
-        {
-            int found = text.IndexOf(FindBox.Text, at, StringComparison.OrdinalIgnoreCase);
-            if (found < 0) { builder.Append(text.AsSpan(at)); break; }
-            builder.Append(text.AsSpan(at, found - at)).Append(ReplaceBox.Text);
-            at = found + FindBox.Text.Length;
-            count++;
-        }
-        if (count == 0) { Status.Text = Lang.Get("status_not_found_query", FindBox.Text); return; }
-        pane.Buffer.Apply(new Contracts.TextEdit(0, text.Length, builder.ToString(), Lang.Get("edit_desc_replace_all", count)));
-        AfterProgrammaticEdit(pane, Lang.Get("status_replaced_n", count, FindBox.Text, ReplaceBox.Text));
-        await _editTask;
-    }
-    private async void WindowKeyDown(object sender, KeyEventArgs e)
-    {
-        // Hex view shortcuts take priority when visible
-        if (HexHost.Visibility == Visibility.Visible)
-        {
-            if (e.Key == Key.S && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-            {
-                e.Handled = true;
-                if (Hex.IsDirty && !Hex.Save()) Status.Text = Lang.Get("status_hex_save_failed");
-                else if (Hex.IsDirty) Status.Text = Lang.Get("status_hex_saved");
-                return;
-            }
-            if (e.Key == Key.G && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-            {
-                e.Handled = true;
-                HexGoToOffset();
-                return;
-            }
-        }
-        if (await EditingShortcut(e)) return;
-        if (await EditorOpsShortcut(e)) return;
-        if (e.Key == Key.F5)
-        {
-            e.Handled = true;
-            if (ViewModel.IsTextView && _folderResult is not null && _currentNode is not null) await OpenNode(_currentNode);
-            else await CompareAsync();
-        }
-        else if (e.Key == Key.F7) { e.Handled = true; NavigateHunk(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1); }
-        else if (e.Key == Key.F && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-        { e.Handled = true; if (ViewModel.IsTextView) { FindBox.Focus(); FindBox.SelectAll(); } else { FolderSearch.Focus(); FolderSearch.SelectAll(); } }
-        else if (e.Key == Key.F3) { e.Handled = true; if (ViewModel.IsTextView) await FindNext(); }
-        else if (e.Key == Key.H && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-        { e.Handled = true; ReplaceToggle.IsChecked = true; ReplaceBox.Focus(); ReplaceBox.SelectAll(); }
-        else if (e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
-        { e.Handled = true; WrapToggle.IsChecked = WrapToggle.IsChecked != true; }
-        else if (e.Key == Key.N && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { e.Handled = true; ViewModel.NewWindowCommand.Execute(null); }
-        else if (e.Key == Key.Escape) { CancelAlignWith(); SettingsToggle.IsChecked = false; CancelClick(sender, e); }
-        else if (e.SystemKey == Key.Left && _folderResult is not null) { SetView(false); e.Handled = true; }
-        else if (e.SystemKey is Key.Up or Key.Down && ViewModel.IsTextView) { e.Handled = true; await NavigateFile(e.SystemKey == Key.Up ? -1 : 1); }
-    }
-    private void WindowDrop(object sender, DragEventArgs e)
-    {
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
-        if (paths.Length > 1) { LeftPath.Text = paths[0]; RightPath.Text = paths[1]; }
-        else if (e.GetPosition(this).X < ActualWidth / 2) LeftPath.Text = paths[0]; else RightPath.Text = paths[0];
+        if (!Text.IsAwaitingAlignTarget) return;
         e.Handled = true;
+        Text.CompleteAlignWith(Side((DiffPane)sender));
     }
-    private async void ExportClick(object sender, RoutedEventArgs e)
+
+    // ── the over-under layout ──
+
+    private void ArrangeLayout(bool overUnder)
     {
-        var result = ViewModel.IsTextView ? _fileResult : _folderResult;
-        if (result is null || FormatBox.SelectedItem is not IResultFormatter formatter) return;
-        var dialog = new SaveFileDialog { Filter = $"{Lang.Text(formatter.DisplayName)}|*{formatter.FileExtension}", DefaultExt = formatter.FileExtension, FileName = "comparison" + formatter.FileExtension };
-        if (dialog.ShowDialog(this) != true) return;
-        try
+        var grid = TextGrid;
+        grid.ColumnDefinitions.Clear(); grid.RowDefinitions.Clear();
+        if (overUnder)
         {
-            string output = Path.GetFullPath(dialog.FileName);
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            foreach (string input in new[] { result.LeftPath, result.RightPath, _rootRequest?.LeftPath, _rootRequest?.RightPath }.OfType<string>())
-                if (output.Equals(input, comparison) || (Directory.Exists(input) && output.StartsWith(Path.TrimEndingDirectorySeparator(input) + Path.DirectorySeparatorChar, comparison)))
-                    throw new InvalidOperationException(Lang.Get("err_export_outside"));
-            await using var writer = new StreamWriter(output, false, new UTF8Encoding(false));
-            await formatter.WriteAsync(result, writer); Status.Text = Lang.Get("status_export_saved", output);
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 100 });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 100 });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetColumn(LeftCodeScroll, 0); Grid.SetRow(LeftCodeScroll, 0);
+            Grid.SetColumn(TextSplitter, 1); Grid.SetRow(TextSplitter, 1);
+            TextSplitter.Width = double.NaN; TextSplitter.Height = 6;
+            TextSplitter.HorizontalAlignment = HorizontalAlignment.Stretch; TextSplitter.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(RightCodeScroll, 2); Grid.SetRow(RightCodeScroll, 2);
+            Grid.SetColumn(Overview, 3); Grid.SetRow(Overview, 3);
         }
-        catch (Exception ex) { Status.Text = Lang.Get("status_export_failed", Lang.Text(ex.Message)); }
+        else
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 280 });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 280 });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetRow(LeftCodeScroll, 0); Grid.SetColumn(LeftCodeScroll, 0);
+            Grid.SetRow(TextSplitter, 0); Grid.SetColumn(TextSplitter, 1);
+            TextSplitter.Height = double.NaN; TextSplitter.Width = 6;
+            TextSplitter.VerticalAlignment = VerticalAlignment.Stretch; TextSplitter.HorizontalAlignment = HorizontalAlignment.Center;
+            Grid.SetRow(RightCodeScroll, 0); Grid.SetColumn(RightCodeScroll, 2);
+            Grid.SetRow(Overview, 0); Grid.SetColumn(Overview, 3);
+        }
+        foreach (UIElement child in grid.Children)
+            if (child is not ScrollViewer && child is not GridSplitter && child is not DiffOverview)
+            {
+                // Overlay elements (empty state, hex, picture) span the entire grid either way.
+                Grid.SetRow(child, 0); Grid.SetColumn(child, 0); Grid.SetColumnSpan(child, 4); Grid.SetRowSpan(child, 4);
+            }
     }
-    private static T? FindChild<T>(DependencyObject parent) where T : DependencyObject
+
+    // ── leaving: unsaved edits ──
+
+    private async void EditorClosing(object? sender, CancelEventArgs e)
     {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-        { var child = VisualTreeHelper.GetChild(parent, i); if (child is T typed) return typed; var found = FindChild<T>(child); if (found is not null) return found; }
+        if (_allowClose) return;
+        if (!Text.HasDirtyBuffers && !Hex.IsDirty && !ViewModel.Comparison.Editing.IsSaving) return;
+        e.Cancel = true;
+        if (_closingPrompt) return;
+        _closingPrompt = true;
+        try { if (await ViewModel.Comparison.CanLeaveEditsAsync()) { _allowClose = true; Close(); } }
+        finally { _closingPrompt = false; }
+    }
+
+    private void ScrollFoldersToTop()
+    {
+        LeftFolders.ScrollToTop(); RightFolders.ScrollToTop();
+    }
+
+    internal static T? FindChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        { var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i); if (child is T typed) return typed; var found = FindChild<T>(child); if (found is not null) return found; }
         return null;
     }
-    private static T? FindParent<T>(DependencyObject? element) where T : DependencyObject
+
+    internal static T? FindParent<T>(DependencyObject? element) where T : DependencyObject
     {
-        while (element is not null) { if (element is T typed) return typed; element = element is FrameworkContentElement content ? content.Parent : VisualTreeHelper.GetParent(element); }
+        while (element is not null)
+        {
+            if (element is T typed) return typed;
+            element = element is FrameworkContentElement content ? content.Parent : System.Windows.Media.VisualTreeHelper.GetParent(element);
+        }
         return null;
     }
-    private async void SmokeTest(object sender, RoutedEventArgs e)
-    {
-        int exit = 0;
-        try
-        {
-            if (_plugins.Diagnostics.Count != 0) throw new InvalidOperationException(string.Join("; ", _plugins.Diagnostics));
-            await CompareAsync();
-            if (_folderResult is null && _fileResult is null) throw new InvalidOperationException("No comparison result: " + Status.Text);
-            string? screenshot = Arg("--screenshot");
-            if (_folderResult is not null)
-            {
-                if (_folderResult.HasErrors || !ReferenceEquals(LeftFolders.Rows, RightFolders.Rows)) throw new InvalidOperationException("Folder panes are not aligned.");
-                // Path bar Enter: invalid / mixed kinds restore committed paths and keep the result.
-                string okLeft = LeftPath.Text, okRight = RightPath.Text;
-                LeftPath.Text = Path.Combine(okLeft, "__no_such_path__");
-                await CommitPathBarAsync();
-                if (!string.Equals(LeftPath.Text, okLeft, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(RightPath.Text, okRight, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("Invalid path-bar Enter must restore committed paths.");
-                if (_folderResult is null) throw new InvalidOperationException("Invalid path-bar Enter must not clear the comparison.");
-                string? rightFile = Directory.EnumerateFiles(okRight, "*", SearchOption.AllDirectories).FirstOrDefault();
-                if (rightFile is not null)
-                {
-                    LeftPath.Text = okLeft;
-                    RightPath.Text = rightFile;
-                    await CommitPathBarAsync();
-                    if (!string.Equals(LeftPath.Text, okLeft, StringComparison.OrdinalIgnoreCase)
-                        || !string.Equals(RightPath.Text, okRight, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("File+directory path-bar Enter must restore committed paths.");
-                }
-                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-                if (screenshot is not null) SaveScreenshot(screenshot);
-                var folder = FolderRows.FirstOrDefault(n => n.IsDirectory);
-                if (folder is not null)
-                {
-                    if (!folder.IsExpanded) Folder.ToggleCommand.Execute(folder); // trees start collapsed
-                    int expanded = FolderRows.Count; Folder.ToggleCommand.Execute(folder);
-                    if (FolderRows.Count >= expanded) throw new InvalidOperationException("Collapse did not hide descendants.");
-                    Folder.ToggleCommand.Execute(folder);
-                }
-                Folder.ExpandAllCommand.Execute(null); // need nested files visible for open/tab checks
-                FolderFilter.SelectedIndex = 1;
-                if (FolderRows.Any(n => !n.IsDirectory && n.Status == FileStatus.Equal)) throw new InvalidOperationException("Difference filter failed.");
-                FolderFilter.SelectedIndex = 0;
-                var node = FolderRows.FirstOrDefault(n => !n.IsDirectory && n.Status == FileStatus.Modified && n.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) ?? FolderRows.First(n => !n.IsDirectory);
-                LeftFolders.SelectedItem = node;
-                await OpenNode(node);
-                if (_textFile is null) throw new InvalidOperationException("Opening directory file failed.");
-                if (!ViewModel.IsTextView) throw new InvalidOperationException("OpenNode must switch to the text view.");
-                if (_textSessions.Count != 1) throw new InvalidOperationException("First folder file open must create exactly one text tab.");
-                string firstLeft = Path.Combine(_folderResult.LeftPath, node.RelativePath);
-                if (!string.Equals(_textSessions[0].LeftPath, firstLeft, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("First text tab stored the wrong left path.");
-                // Second distinct file must open as an independent tab (not reuse/clobber the first).
-                var node2 = FolderRows.FirstOrDefault(n => !n.IsDirectory && !ReferenceEquals(n, node) && n.Status != FileStatus.Equal)
-                    ?? FolderRows.FirstOrDefault(n => !n.IsDirectory && !ReferenceEquals(n, node));
-                if (node2 is not null)
-                {
-                    await OpenNode(node2);
-                    if (_textSessions.Count != 2)
-                        throw new InvalidOperationException($"Expected 2 independent file tabs, got {_textSessions.Count}.");
-                    string secondLeft = Path.Combine(_folderResult.LeftPath, node2.RelativePath);
-                    if (!string.Equals(_textSessions[0].LeftPath, firstLeft, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("Opening a second file corrupted the first tab's path identity.");
-                    if (!string.Equals(_textSessions[1].LeftPath, secondLeft, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("Second text tab stored the wrong left path.");
-                    await SwitchToSession(_textSessions[0]);
-                    if (!string.Equals(LeftPath.Text, firstLeft, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("Switching back to the first tab did not restore its paths.");
-                    // 用户场景回归:普通点击(无修饰键)左右各选一个不同文件 → 打开必须是跨文件比较,
-                    // 绝不允许退化成"最后一个文件 vs 它自己"(旧镜像选择的行为)。
-                    if (node.LeftExists && node2.RightExists
-                        && !string.Equals(node.RelativePath, node2.RelativePath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        SetView(false);
-                        UpdateLayout();
-                        // Through the gestures themselves, with real pointer messages: a click picks the left
-                        // file, a double-click picks the right one and opens the pair.
-                        await ClickRow(LeftFolders, node);
-                        await ClickRow(RightFolders, node2, clicks: 2);
-                        string crossLeft = Path.Combine(_folderResult.LeftPath, node.RelativePath);
-                        string crossRight = Path.Combine(_folderResult.RightPath, node2.RelativePath);
-                        await Until(() => ViewModel.IsTextView && _textSessions.Count >= 3
-                            && string.Equals(LeftPath.Text, crossLeft, StringComparison.OrdinalIgnoreCase)
-                            && string.Equals(RightPath.Text, crossRight, StringComparison.OrdinalIgnoreCase),
-                            "the double-clicked pair to open");
-                        if (!string.Equals(LeftPath.Text, crossLeft, StringComparison.OrdinalIgnoreCase)
-                            || !string.Equals(RightPath.Text, crossRight, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidOperationException("Cross-name folder open did not load the selected left/right files.");
-                        if (_textSessions.Count < 3)
-                            throw new InvalidOperationException("Cross-name compare must open as its own tab.");
-                        await SwitchToSession(_textSessions[0]); // restore paired file for final hunk checks
-                    }
-                }
-                LeftFolders.SelectedItem = RightFolders.SelectedItem = node;
-                SetView(false);
-                if (!string.Equals(LeftPath.Text, _folderResult.LeftPath, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(RightPath.Text, _folderResult.RightPath, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("Returning to folder view must restore directory roots in the path bar.");
-                if (Status.Hunk.Length > 0)
-                    throw new InvalidOperationException("Folder view must clear file hunk status.");
-                if (!OpenButton.IsEnabled || PreviousFileButton.IsEnabled || NextFileButton.IsEnabled)
-                    throw new InvalidOperationException("Folder view toolbar enablement is wrong (Open on, Prev/Next off).");
-                if (SaveLeftButton.IsEnabled || SaveRightButton.IsEnabled)
-                    throw new InvalidOperationException("Folder view must disable path-bar save buttons.");
-                if (!ReferenceEquals(LeftFolders.SelectedItem, node) || !ReferenceEquals(RightFolders.SelectedItem, node))
-                    throw new InvalidOperationException("Folder selection was lost.");
-                await SwitchToSession(_textSessions[0]);
-                if (!string.Equals(LeftPath.Text, _textSessions[0].LeftPath, StringComparison.OrdinalIgnoreCase)
-                    || OpenButton.IsEnabled || !PreviousFileButton.IsEnabled)
-                    throw new InvalidOperationException("Returning to a file tab must restore file paths and text-toolbar enablement.");
-                if (screenshot is not null) screenshot = Path.Combine(Path.GetDirectoryName(screenshot)!, Path.GetFileNameWithoutExtension(screenshot) + ".text.png");
-            }
-            if (_presentation is null || !ReferenceEquals(LeftCode.Rows, RightCode.Rows)) throw new InvalidOperationException("Text panes do not share aligned rows.");
-            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-            LeftCode.SetVerticalOffset(LeftCode.RowHeight * 5);
-            if (Math.Abs(LeftCode.VerticalOffset - RightCode.VerticalOffset) > .1) throw new InvalidOperationException("Vertical scrolling is not synchronized.");
-            LeftCode.SetVerticalOffset(0);
-            if (_presentation.Hunks.Count > 0)
-            {
-                NavigateHunk(1);
-                if (_currentHunk != 0) throw new InvalidOperationException("First-hunk navigation failed.");
-                int last = _presentation.Hunks.Count - 1;
-                NavigateHunk(-1);
-                if (_currentHunk != last) throw new InvalidOperationException("Previous-hunk wrap failed.");
-            }
-            _ready = false; TextFilter.SelectedIndex = 2; _ready = true; await RebuildPresentation();
-            if (LeftCode.Rows.Any(r => !r.IsDifferent && r.HiddenLines == 0 && r.Left is null && r.Right is null)) throw new InvalidOperationException("Invalid context row.");
-            _ready = false; TextFilter.SelectedIndex = 0; _ready = true; await RebuildPresentation();
-            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-            if (screenshot is not null) SaveScreenshot(screenshot);
-            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "smoke-result.json"), System.Text.Json.JsonSerializer.Serialize(new { success = true, folderRows = FolderRows.Count, alignedRows = _presentation?.Rows.Count, hunks = _presentation?.Hunks.Count }));
-            // 标签页批量关闭回归:关闭其他只剩当前 → 关闭全部必须落在一个两侧空白的比较页上。
-            if (_textSessions.Count >= 2)
-            {
-                var keep = _textSessions[0];
-                await CloseOtherTabs(keep);
-                if (_textSessions.Count != 1 || !ReferenceEquals(_textSessions[0], keep))
-                    throw new InvalidOperationException("CloseOtherTabs must leave exactly the kept tab.");
-                await CloseAllTabs();
-                if (_textSessions.Count != 1 || _textSessions[0].LeftPath.Length > 0 || _textSessions[0].RightPath.Length > 0)
-                    throw new InvalidOperationException("CloseAllTabs must leave exactly one blank tab.");
-            }
-            // 文本视图下 chrome 最全(含文字工具栏),先在这里跑语言切换;随后验证路径框与标签页宽度。
-            await LocalizationSmokeAsync(screenshot);
-            await PathBarAndTabChromeSmokeAsync();
-        }
-        catch (Exception ex) { exit = 2; File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "smoke-error.txt"), ex.ToString()); }
-        Application.Current.Shutdown(exit);
-    }
+
     private void SaveScreenshot(string path)
     {
         UpdateLayout(); var surface = RootLayout;
-        var bitmap = new RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-        var drawing = new DrawingVisual();
-        using (var dc = drawing.RenderOpen()) dc.DrawRectangle(new VisualBrush(surface), null, new Rect(0, 0, surface.ActualWidth, surface.ActualHeight));
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        var drawing = new System.Windows.Media.DrawingVisual();
+        using (var dc = drawing.RenderOpen()) dc.DrawRectangle(new System.Windows.Media.VisualBrush(surface), null, new Rect(0, 0, surface.ActualWidth, surface.ActualHeight));
         bitmap.Render(drawing);
-        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var output = File.Create(path); encoder.Save(output);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder(); encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        using var output = System.IO.File.Create(path); encoder.Save(output);
     }
 }

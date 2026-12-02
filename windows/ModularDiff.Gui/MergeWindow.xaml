@@ -4,6 +4,7 @@
         xmlns:ui="clr-namespace:ModularDiff.Gui.Controls"
         Title="ModularDiff" ui:Loc.Key="merge_window_title" Width="1100" Height="760" MinWidth="760" MinHeight="480"
         WindowStartupLocation="CenterOwner">
+    <!-- Three-way merge: every control binds to the MergeViewModel; the window only shows the result's lines. -->
     <Grid Margin="10">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
@@ -13,27 +14,27 @@
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <TextBlock x:Name="BaseLabel" ui:Loc.Key="merge_base" Margin="0,4,8,4" VerticalAlignment="Center"/>
             <TextBox x:Name="BasePath" Grid.Column="1" Margin="0,4" Text="{Binding BasePath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ui:Loc.TipKey="merge_base_tip"/>
-            <Button x:Name="BrowseBaseButton" Grid.Column="2" Margin="4" ui:Loc.Key="merge_browse" Command="{Binding BrowseBaseCommand}"/>
+            <Button x:Name="BrowseBaseButton" Grid.Column="2" Margin="4" Command="{Binding BrowseBaseCommand}" ui:Loc.Key="merge_browse"/>
             <TextBlock x:Name="LeftLabel" ui:Loc.Key="merge_left" Grid.Row="1" Margin="0,4,8,4" VerticalAlignment="Center"/>
             <TextBox x:Name="LeftPath" Grid.Row="1" Grid.Column="1" Margin="0,4" Text="{Binding LeftPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ui:Loc.TipKey="merge_left_path_tip"/>
-            <Button x:Name="BrowseLeftButton" Grid.Row="1" Grid.Column="2" Margin="4" ui:Loc.Key="merge_browse" Command="{Binding BrowseLeftCommand}"/>
+            <Button x:Name="BrowseLeftButton" Grid.Row="1" Grid.Column="2" Margin="4" Command="{Binding BrowseLeftCommand}" ui:Loc.Key="merge_browse"/>
             <TextBlock x:Name="RightLabel" ui:Loc.Key="merge_right" Grid.Row="2" Margin="0,4,8,4" VerticalAlignment="Center"/>
             <TextBox x:Name="RightPath" Grid.Row="2" Grid.Column="1" Margin="0,4" Text="{Binding RightPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ui:Loc.TipKey="merge_right_path_tip"/>
-            <Button x:Name="BrowseRightButton" Grid.Row="2" Grid.Column="2" Margin="4" ui:Loc.Key="merge_browse" Command="{Binding BrowseRightCommand}"/>
+            <Button x:Name="BrowseRightButton" Grid.Row="2" Grid.Column="2" Margin="4" Command="{Binding BrowseRightCommand}" ui:Loc.Key="merge_browse"/>
         </Grid>
         <WrapPanel Grid.Row="1" Margin="0,2,0,6">
-            <Button x:Name="MergeButton" ui:Loc.Key="merge_button_text" ui:Loc.TipKey="merge_run_tip" Background="#3569AE" Foreground="White" Padding="14,4" Click="MergeClick"/>
-            <Button x:Name="PreviousConflict" ui:Loc.Key="merge_prev" Margin="16,0,4,0" Click="PreviousConflictClick" IsEnabled="False"/>
-            <Button x:Name="NextConflict" ui:Loc.Key="merge_next" Margin="4,0,12,0" Click="NextConflictClick" IsEnabled="False"/>
-            <TextBlock x:Name="ConflictLabel" VerticalAlignment="Center" Foreground="#A35D39" Margin="0,0,16,0" ui:Loc.Key="merge_not_merged"/>
-            <Button x:Name="TakeLeft" ui:Loc.Key="merge_take_left" ui:Loc.TipKey="merge_take_left_tip" Margin="4,0" Click="TakeLeftClick" IsEnabled="False"/>
-            <Button x:Name="TakeRight" ui:Loc.Key="merge_take_right" ui:Loc.TipKey="merge_take_right_tip" Margin="4,0" Click="TakeRightClick" IsEnabled="False"/>
-            <Button x:Name="Save" ui:Loc.Key="merge_save" Margin="16,0,4,0" Click="SaveClick" IsEnabled="False"/>
+            <Button x:Name="MergeButton" Command="{Binding MergeCommand}" ui:Loc.Key="merge_button_text" ui:Loc.TipKey="merge_run_tip" Background="#3569AE" Foreground="White" Padding="14,4"/>
+            <Button x:Name="PreviousConflict" Command="{Binding PreviousConflictCommand}" IsEnabled="{Binding CanTakeSide}" ui:Loc.Key="merge_prev" Margin="16,0,4,0"/>
+            <Button x:Name="NextConflict" Command="{Binding NextConflictCommand}" IsEnabled="{Binding CanTakeSide}" ui:Loc.Key="merge_next" Margin="4,0,12,0"/>
+            <TextBlock x:Name="ConflictLabel" Text="{Binding ConflictLabel}" VerticalAlignment="Center" Foreground="#A35D39" Margin="0,0,16,0"/>
+            <Button x:Name="TakeLeft" Command="{Binding TakeLeftCommand}" IsEnabled="{Binding CanTakeSide}" ui:Loc.Key="merge_take_left" ui:Loc.TipKey="merge_take_left_tip" Margin="4,0"/>
+            <Button x:Name="TakeRight" Command="{Binding TakeRightCommand}" IsEnabled="{Binding CanTakeSide}" ui:Loc.Key="merge_take_right" ui:Loc.TipKey="merge_take_right_tip" Margin="4,0"/>
+            <Button x:Name="Save" Command="{Binding SaveCommand}" IsEnabled="{Binding CanSave}" ui:Loc.Key="merge_save" Margin="16,0,4,0"/>
         </WrapPanel>
         <Border Grid.Row="2" BorderBrush="#DDE3EC" BorderThickness="1">
             <RichTextBox x:Name="Result" FontFamily="Consolas" FontSize="13" AcceptsTab="True" VerticalScrollBarVisibility="Auto"
-                         HorizontalScrollBarVisibility="Auto" TextChanged="ResultChanged" ui:Loc.TipKey="merge_result_tip"/>
+                         HorizontalScrollBarVisibility="Auto" ui:Loc.TipKey="merge_result_tip"/>
         </Border>
-        <TextBlock x:Name="StatusLabel" Grid.Row="3" Margin="0,8,0,0" Foreground="#667085" ui:Loc.Key="merge_hint"/>
+        <TextBlock x:Name="StatusLabel" Grid.Row="3" Margin="0,8,0,0" Foreground="#667085" Text="{Binding StatusText}"/>
     </Grid>
 </Window>

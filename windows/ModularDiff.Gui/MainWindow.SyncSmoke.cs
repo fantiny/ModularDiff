@@ -13,7 +13,7 @@ public partial class MainWindow
     {
         int exit = 0;
         string root = Path.Combine(AppContext.BaseDirectory, "sync-smoke-" + Guid.NewGuid().ToString("N"));
-        _historyRootOverride = Path.Combine(root, "history");
+        ViewModel.Sync.HistoryRootOverride = Path.Combine(root, "history");
         SyncPreviewWindow? previewWindow = null;
         SyncHistoryWindow? historyWindow = null;
         try

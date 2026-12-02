@@ -1,167 +1,174 @@
+using System.IO;
+using ModularDiff.Presentation.Abstractions;
+using ModularDiff.Presentation.Comparison;
+using ModularDiff.Presentation.Explorer;
 using ModularDiff.Presentation.Folders;
 using ModularDiff.Presentation.Sessions;
+using ModularDiff.Presentation.Shell;
+using ModularDiff.Presentation.Sync;
 using ModularDiff.Presentation.Tabs;
-using ModularDiff.Presentation.Text;
 
 namespace ModularDiff.Presentation.Shell;
 
 /// <summary>
-/// The state of the main window, kept apart from the window: which view is on screen, what is
-/// being compared, the file tabs, what each command does to that. The window binds to it —
-/// labels to its properties, buttons to its commands — and contributes what only a window can:
-/// dialogs, focus, scrolling, the life of its controls.
+/// The main window's state and commands, kept apart from the window. It is the root the XAML binds
+/// to: the folder view, the comparison (with its path bar, options, file tabs and editing), the
+/// status line, the language, the theme, the sessions, the explorer settings and the syncs — and it
+/// is where the parts meet that must not know each other: a pair asked for by the folder view is
+/// opened by the comparison; a comparison that finished is recorded as recent; a session that was
+/// chosen is applied to the options and compared.
 /// </summary>
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
-    public MainViewModel(FolderViewModel folder, TabsViewModel tabs, TextViewModel text, StatusBarViewModel status, LanguageViewModel language, SessionsViewModel sessions, IDialogService dialogs, IUiDispatcher dispatcher, IWindowService windows)
+    private readonly IDialogService _dialogs;
+    private readonly IWindowService _windows;
+
+    public MainViewModel(
+        FolderViewModel folder,
+        ComparisonViewModel comparison,
+        StatusBarViewModel status,
+        LanguageViewModel language,
+        ThemeViewModel theme,
+        SessionsViewModel sessions,
+        ExplorerSettingsViewModel explorer,
+        FolderSyncViewModel sync,
+        IDialogService dialogs,
+        IWindowService windows)
     {
-        Folder = folder;
-        Tabs = tabs;
-        Text = text;
-        Status = status;
-        Language = language;
-        Sessions = sessions;
-        Dialogs = dialogs;
-        Dispatcher = dispatcher;
-        Windows = windows;
+        Folder = folder; Comparison = comparison; Status = status; Language = language; Theme = theme;
+        Sessions = sessions; Explorer = explorer; Sync = sync;
+        _dialogs = dialogs; _windows = windows;
+
+        Status.PluginSummary = Lang.Get("plugins_loaded", comparison.Options.PluginCount);
+        if (comparison.Options.PluginDiagnostics.Count > 0)
+        {
+            Status.Text = Lang.Get("status_plugins_failed", string.Join(" | ", comparison.Options.PluginDiagnostics));
+            Comparison.CanCompare = false;
+        }
+
+        Folder.OpenRequested += OpenFolderPlan;
+        comparison.RootCompared += RecordRecent;
+        Sessions.ApplyRequested += ApplySession;
+        Folder.RowsChanged += RowsChanged;
+        Folder.Left.Changed += SelectionChanged;
+        Folder.Right.Changed += SelectionChanged;
+        FolderRowsChanged();
         Lang.Changed += OnLanguageChanged;
     }
 
-    /// <summary>The folder view: its rows, filters, open folders and each side's selection.</summary>
     public FolderViewModel Folder { get; }
+    public ComparisonViewModel Comparison { get; }
 
-    /// <summary>The open file-comparison tabs and the active tab.</summary>
-    public TabsViewModel Tabs { get; }
-
-    /// <summary>The text/hex/picture comparison view's state and commands.</summary>
-    public TextViewModel Text { get; }
-
-    /// <summary>Every line of text the window shows about its state.</summary>
+    /// <summary>The file tab on screen, and what may be done to its text: parts of the comparison the
+    /// XAML binds to directly.</summary>
+    public TextViewModel Text => Comparison.Text;
+    public EditingViewModel Editing => Comparison.Editing;
     public StatusBarViewModel Status { get; }
-
-    /// <summary>The interface language.</summary>
     public LanguageViewModel Language { get; }
-
-    /// <summary>Named and recent comparison sessions.</summary>
+    public ThemeViewModel Theme { get; }
     public SessionsViewModel Sessions { get; }
+    public ExplorerSettingsViewModel Explorer { get; }
+    public FolderSyncViewModel Sync { get; }
 
-    public IDialogService Dialogs { get; }
-    public IUiDispatcher Dispatcher { get; }
-    private IWindowService Windows { get; }
+    public IDialogService Dialogs => _dialogs;
 
-    // ── path bar ──
-    [ObservableProperty] private string _leftPath = "";
-    [ObservableProperty] private string _rightPath = "";
+    /// <summary>Grammar and language-pack files that did not load, each with file, line and column —
+    /// surfaced instead of silently skipping them. The theme's own are the view's to add.</summary>
+    public IReadOnlyList<string> DeclarativeIssues =>
+        [.. Comparison.Options.Grammars.SelectMany(grammar => grammar.LoadDiagnostics), .. Lang.LoadDiagnostics];
 
-    [RelayCommand] private void BrowseLeftFile() { if (Dialogs.PickFile(Lang.Get("browse_compare_file")) is { } path) LeftPath = path; }
-    [RelayCommand] private void BrowseLeftFolder() { if (Dialogs.PickFolder(Lang.Get("browse_compare_folder")) is { } path) LeftPath = path; }
-    [RelayCommand] private void BrowseRightFile() { if (Dialogs.PickFile(Lang.Get("browse_compare_file")) is { } path) RightPath = path; }
-    [RelayCommand] private void BrowseRightFolder() { if (Dialogs.PickFolder(Lang.Get("browse_compare_folder")) is { } path) RightPath = path; }
+    // ── the settings pop-up ──
 
-    /// <summary>Whether the text view (a file tab) is on screen rather than the folder view.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsFolderView))]
-    private bool _isTextView;
+    /// <summary>The settings pop-up is open. Opening it reads the shell's state again.</summary>
+    [ObservableProperty] private bool _isSettingsOpen;
+    partial void OnIsSettingsOpenChanged(bool value)
+    {
+        if (value) Explorer.Refresh();
+    }
 
-    public bool IsFolderView => !IsTextView;
+    // ── commands ──
 
-    // ── shell action availability (bound to toolbar buttons and view chrome) ──
-    [ObservableProperty] private bool _canCompare = true;
-    [ObservableProperty] private bool _canCancel;
-    [ObservableProperty] private bool _canExport;
-    [ObservableProperty] private bool _canOpenSelected;
-    [ObservableProperty] private bool _canNavigateFiles;
-    [ObservableProperty] private bool _isTextViewEnabled = true;
+    [RelayCommand] private void NewWindow() => _windows.OpenMainWindow();
+    [RelayCommand] private void OpenMergeTool() => _windows.OpenMergeTool();
 
-    // ── edit toolbar availability ──
-    [ObservableProperty] private bool _canSaveLeft;
-    [ObservableProperty] private bool _canSaveRight;
-    [ObservableProperty] private bool _canSaveAll;
-    [ObservableProperty] private bool _canUndo;
-    [ObservableProperty] private bool _canRedo;
-    [ObservableProperty] private bool _canMergeHunk;
-    [ObservableProperty] private bool _canCopyAllHunks;
+    /// <summary>Saves the paths in the boxes and the options as a named session.</summary>
+    [RelayCommand] private void SaveSession()
+    {
+        string left = Comparison.LeftPath, right = Comparison.RightPath;
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
+        { Status.Text = Lang.Get("status_session_need_paths"); return; }
+        string suggestion = Path.GetFileName(left.TrimEnd('\\', '/')) + PairCaption.PairSeparator + Path.GetFileName(right.TrimEnd('\\', '/'));
+        string? name = _dialogs.Prompt(Lang.Get("dlg_session_title"), Lang.Get("dlg_session_name"), suggestion, "dlg_save");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        Sessions.Save(Comparison.Options.ToSaved(name!, left, right));
+        Status.Text = Lang.Get("status_session_saved", name);
+    }
 
-    // ── explorer menu availability ──
-    [ObservableProperty] private bool _canUnregisterMenu;
-    [ObservableProperty] private bool _canEnableClassicMenu;
-    [ObservableProperty] private bool _canEnableModernMenu;
+    [RelayCommand] private void DeleteSession()
+    {
+        if (!Sessions.TryGetNamedToDelete(out SavedSession session, out string reason))
+        { Status.Text = reason; return; }
+        Sessions.Delete(session.Name);
+        Status.Text = Lang.Get("status_session_deleted", session.Name);
+    }
 
-    [RelayCommand] private void NewWindow() => Windows.OpenMainWindow();
-    [RelayCommand] private void OpenMergeTool() => Windows.OpenMergeTool();
+    private async Task ApplySessionAsync(SavedSession session)
+    {
+        Comparison.Options.ApplySaved(session);
+        Comparison.LeftPath = session.Left; Comparison.RightPath = session.Right;
+        await Comparison.CompareAsync();
+    }
 
-    // ── host-dispatched toolbar commands (bound in XAML; eliminates Click="..." code-behind) ──
-    public Func<Task>? OnCompare { get; set; }
-    public Action? OnCancel { get; set; }
-    public Func<Task>? OnSwap { get; set; }
-    public Action? OnExport { get; set; }
-    public Action? OnOpenSelected { get; set; }
-    public Func<Task>? OnPreviousFile { get; set; }
-    public Func<Task>? OnNextFile { get; set; }
-    public Action? OnPreviousDiff { get; set; }
-    public Action? OnNextDiff { get; set; }
-    public Func<Task>? OnSaveLeft { get; set; }
-    public Func<Task>? OnSaveRight { get; set; }
-    public Func<Task>? OnSaveAll { get; set; }
-    public Action? OnUndo { get; set; }
-    public Action? OnRedo { get; set; }
-    public Func<Task>? OnCopyLeftToRight { get; set; }
-    public Func<Task>? OnCopyRightToLeft { get; set; }
-    public Func<Task>? OnCopyAllLeft { get; set; }
-    public Func<Task>? OnCopyAllRight { get; set; }
-    public Action? OnFormatSide { get; set; }
-    public Func<Task>? OnRealign { get; set; }
-    public Action? OnToggleLayout { get; set; }
-    public Func<Task>? OnFindNext { get; set; }
-    public Func<Task>? OnReplaceOne { get; set; }
-    public Func<Task>? OnReplaceAll { get; set; }
-    public Action? OnSyncHistory { get; set; }
-    public Func<string, Task>? OnFolderSync { get; set; }
-    public Action? OnSaveSession { get; set; }
-    public Action? OnDeleteSession { get; set; }
-    public Action? OnRegisterExplorer { get; set; }
-    public Action? OnUnregisterExplorer { get; set; }
-    public Action? OnEnableClassicMenu { get; set; }
-    public Action? OnEnableModernMenu { get; set; }
+    // ── the folder view's part of the status line ──
 
-    [RelayCommand] private Task CompareAsync() => OnCompare?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private void Cancel() => OnCancel?.Invoke();
-    [RelayCommand] private Task SwapAsync() => OnSwap?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private void Export() => OnExport?.Invoke();
-    [RelayCommand] private void OpenSelected() => OnOpenSelected?.Invoke();
-    [RelayCommand] private Task PreviousFileAsync() => OnPreviousFile?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private Task NextFileAsync() => OnNextFile?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private void PreviousDiff() => OnPreviousDiff?.Invoke();
-    [RelayCommand] private void NextDiff() => OnNextDiff?.Invoke();
-    [RelayCommand] private Task SaveLeftAsync() => OnSaveLeft?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private Task SaveRightAsync() => OnSaveRight?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private Task SaveAllAsync() => OnSaveAll?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private void Undo() => OnUndo?.Invoke();
-    [RelayCommand] private void Redo() => OnRedo?.Invoke();
-    [RelayCommand] private Task CopyLeftToRightAsync() => OnCopyLeftToRight?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private Task CopyRightToLeftAsync() => OnCopyRightToLeft?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private Task CopyAllLeftAsync() => OnCopyAllLeft?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private Task CopyAllRightAsync() => OnCopyAllRight?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private void FormatSide() => OnFormatSide?.Invoke();
-    [RelayCommand] private Task RealignAsync() => OnRealign?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private void ToggleLayout() => OnToggleLayout?.Invoke();
-    [RelayCommand] private Task FindNextAsync() => OnFindNext?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private Task ReplaceOneAsync() => OnReplaceOne?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private Task ReplaceAllAsync() => OnReplaceAll?.Invoke() ?? Task.CompletedTask;
-    [RelayCommand] private void SyncHistory() => OnSyncHistory?.Invoke();
-    [RelayCommand] private Task FolderSyncAsync(string? mode) => mode is not null && OnFolderSync is not null ? OnFolderSync(mode) : Task.CompletedTask;
-    [RelayCommand] private void SaveSession() => OnSaveSession?.Invoke();
-    [RelayCommand] private void DeleteSession() => OnDeleteSession?.Invoke();
-    [RelayCommand] private void RegisterExplorer() => OnRegisterExplorer?.Invoke();
-    [RelayCommand] private void UnregisterExplorer() => OnUnregisterExplorer?.Invoke();
-    [RelayCommand] private void EnableClassicMenu() => OnEnableClassicMenu?.Invoke();
-    [RelayCommand] private void EnableModernMenu() => OnEnableModernMenu?.Invoke();
+    private void FolderRowsChanged()
+    {
+        Status.FolderSummary = Folder.SummaryText;
+        if (Folder.FilterError is { } error) Status.Text = Lang.Text(error);
+    }
 
-    /// <summary>Texts derived from state, in the language now in use. Runs when the pack changes;
-    /// each part of the view model that owns such texts adds to it.</summary>
-    private void Relocalize() => Tabs.Relocalize();
+    private void FolderSelectionChanged()
+    {
+        // The status line belongs to the view on screen. Folder selection also changes while a text
+        // tab is active (rows re-bound on a language switch, refreshes); that must not replace the
+        // text tab's status with a folder row description.
+        if (Comparison.IsFolderView && !Folder.SelectionStatusSuspended && Folder.SelectionStatus() is { } status) Status.Text = status;
+    }
+
+    private void Relocalize()
+    {
+        Status.PluginSummary = Lang.Get("plugins_loaded", Comparison.Options.PluginCount);
+        Comparison.Options.Relocalize();
+        Comparison.Tabs.Relocalize();
+        Comparison.Relocalize();
+        Sessions.Relocalize();
+        Explorer.Refresh();
+        FolderRowsChanged();
+        if (Comparison.Tabs.Active is { IsBlank: true })
+        {
+            Status.EmptyMessage = Lang.Get("blank_tab_hint");
+            Status.Text = Lang.Get("status_blank_tab");
+        }
+        else if (Comparison.Text.FileResult is null && Comparison.FolderResult is null && !Comparison.IsBusy) Status.Text = Lang.Get("status_initial");
+    }
 
     private void OnLanguageChanged() => Relocalize();
 
-    public void Dispose() => Lang.Changed -= OnLanguageChanged;
+    private void OpenFolderPlan(object? sender, FolderOpenPlan plan) => _ = Comparison.OpenFolderPlanAsync(plan);
+    private void RecordRecent(ComparisonRequest request) => Sessions.RecordRecent(request);
+    private void ApplySession(SavedSession session) => _ = ApplySessionAsync(session);
+    private void RowsChanged(object? sender, EventArgs e) => FolderRowsChanged();
+    private void SelectionChanged(object? sender, EventArgs e) => FolderSelectionChanged();
+
+    public void Dispose()
+    {
+        Lang.Changed -= OnLanguageChanged;
+        Folder.OpenRequested -= OpenFolderPlan;
+        Comparison.RootCompared -= RecordRecent;
+        Sessions.ApplyRequested -= ApplySession;
+        Folder.RowsChanged -= RowsChanged;
+        Folder.Left.Changed -= SelectionChanged;
+        Folder.Right.Changed -= SelectionChanged;
+        Comparison.Dispose();
+    }
 }

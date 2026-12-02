@@ -27,10 +27,10 @@ public partial class MainWindow
             string changedRight = _rightBuffer!.Text;
             HistoryRequested(RightCode, false); await _editTask; Require(_rightBuffer.Text == right, "Right undo");
             HistoryRequested(RightCode, true); await _editTask; Require(_rightBuffer.Text == changedRight, "Right redo");
-            _currentHunk = -1; NavigateHunk(1); Require(MergeRightButton.IsEnabled, "Merge action disabled");
+            _currentHunk = -1; await NavigateHunk(1); Require(MergeRightButton.IsEnabled, "Merge action disabled");
             await CopyBlock(true); Require(_rightBuffer.Text.StartsWith("// 左侧编辑"), "Left to right merge");
             HistoryRequested(RightCode, false); await _editTask; Require(_rightBuffer.Text == changedRight, "Block undo");
-            _currentHunk = -1; NavigateHunk(1); await CopyBlock(false);
+            _currentHunk = -1; await NavigateHunk(1); await CopyBlock(false);
             Require(_leftBuffer!.Text.StartsWith("// 右侧编辑"), "Right to left merge");
             Require(await SaveBuffers([_leftBuffer, _rightBuffer]) && !HasDirtyBuffers, "Save both");
             Require(await File.ReadAllTextAsync(LeftPath.Text) == _leftBuffer.Text && await File.ReadAllTextAsync(RightPath.Text) == _rightBuffer.Text, "Disk contents");
@@ -51,7 +51,7 @@ public partial class MainWindow
             await CompareAsync();
             Require(_leftBuffer is not null && _rightBuffer is not null, "CSS buffers missing");
             _activePane = LeftCode;
-            FormatSideClick(this, new RoutedEventArgs()); await _editTask;
+            await FormatSideClick(this, new RoutedEventArgs()); await _editTask;
             Require(_leftBuffer!.Text != cssLeft && _leftBuffer.Text.Split('\n').Length > 3, "css-format output");
             HistoryRequested(LeftCode, false); await _editTask;
             Require(_leftBuffer.Text == cssLeft, "Format undo must restore in one step");
@@ -63,15 +63,15 @@ public partial class MainWindow
             RightCode.SetCaret(firstLine.Offset);
             RightCode.SetCaret(secondLine.Offset + secondLine.Length, extend: true);
             Require(RightCode.SelectedSourceLines().SequenceEqual(new[] { 1, 2 }), "Selection range lines");
-            ApplySplit(RightCode, splitter, [1]); await _editTask;
+            await ApplySplit(RightCode, splitter, [1]); await _editTask;
             Require(_rightBuffer!.Text.Split('\n').Length > 3 && _rightBuffer.Text.Contains("color: blue"), "Split output");
             HistoryRequested(RightCode, false); await _editTask;
             Require(_rightBuffer.Text == cssRight, "Split undo must restore in one step");
             AutoRealignToggle.IsChecked = false;
-            ApplySplit(RightCode, splitter, [1]);
+            await ApplySplit(RightCode, splitter, [1]);
             Require(Status.Hunk.Contains(Lang.Get("hunks_unaligned")), "Manual realign pending hint");   // 与语言包比较:界面语言随用户选择持久化,不一定是中文
             string splitDraft = _rightBuffer.Text;
-            RealignClick(this, new RoutedEventArgs()); await _editTask;
+            await RealignClick(this, new RoutedEventArgs()); await _editTask;
             Require(_presentation is not null && _presentation.Rows.Count > 3, "Manual realign recomputes");
             Require(_rightBuffer.Text == splitDraft, "Realign must not touch the edit");
             AutoRealignToggle.IsChecked = true;
@@ -84,7 +84,7 @@ public partial class MainWindow
             Require(_rightBuffer.Text.Contains("green"), "replace next applies");
             HistoryRequested(RightCode, false); await _editTask;
             Require(_rightBuffer.Text == cssRight, "Replace-next undo restores in one step");
-            ReplaceAllClick(this, new RoutedEventArgs()); await _editTask;
+            await ReplaceAllClick(this, new RoutedEventArgs()); await _editTask;
             Require(!_rightBuffer.Text.Contains("blue") && _rightBuffer.Text.Contains("green"), "replace all applies");
             HistoryRequested(RightCode, false); await _editTask;
             Require(_rightBuffer.Text == cssRight, "Replace-all undo restores in one step");
@@ -139,7 +139,7 @@ public partial class MainWindow
             await File.WriteAllTextAsync(RightPath.Text, "alpha\r\nbetaX\r\ngamma\r\n");
             await CompareAsync();
             _activePane = LeftCode; LeftCode.SetCaret(7);   // 光标在左侧第 2 行(beta)
-            CopySelectionToSide(true); await _editTask;
+            await CopySelectionToSide(true); await _editTask;
             Require(_rightBuffer!.Text == "alpha\r\nbeta\r\ngamma\r\n",
                 "copy-line on CRLF keeps line endings intact: [" + _rightBuffer.Text.Replace("\r", "\\r").Replace("\n", "\\n")
                 + "] status: " + Status.Text);
@@ -175,7 +175,7 @@ public partial class MainWindow
             await Dispatcher.InvokeAsync(() =>
             {
                 var hex = new Controls.HexView();
-                hex.SetContent(new byte[] { 0x00, 0x11, 0x22 }, new byte[] { 0x00, 0x11, 0x22 }, [], editablePath: Path.Combine(root, "hex-typing.bin"));
+                hex.SetContent(new byte[] { 0x00, 0x11, 0x22 }, new byte[] { 0x00, 0x11, 0x22 }, Array.Empty<ByteDiff>(), editablePath: Path.Combine(root, "hex-typing.bin"));
                 hex.GoToOffset(0);
                 hex.TypeHex("AB");
                 var (offset, high) = hex.HexCursor;

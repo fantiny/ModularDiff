@@ -57,6 +57,10 @@ public static class Loc
             if (current is FrameworkElement or FrameworkContentElement)
                 foreach (object item in LogicalTreeHelper.GetChildren(current))
                     if (item is DependencyObject dependency) pending.Push(dependency);
+            // What a template made (a tab's caption and its menu) is in the visual tree only.
+            if (current is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D)
+                for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(current); i++)
+                    if (System.Windows.Media.VisualTreeHelper.GetChild(current, i) is DependencyObject visual) pending.Push(visual);
         }
     }
 

@@ -38,8 +38,14 @@ public sealed class WpfDialogService : IDialogService
         };
     }
 
-    public void Inform(string message, string title) =>
-        MessageBox.Show(Owner, message, title, MessageBoxButton.OK, MessageBoxImage.Information);
+    public void Inform(string message, string title, DialogIcon icon = DialogIcon.Information) =>
+        MessageBox.Show(Owner, message, title, MessageBoxButton.OK, icon switch
+        {
+            DialogIcon.Error => MessageBoxImage.Error,
+            DialogIcon.Warning => MessageBoxImage.Warning,
+            DialogIcon.None => MessageBoxImage.None,
+            _ => MessageBoxImage.Information,
+        });
 
     public string? PickFile(string title)
     {

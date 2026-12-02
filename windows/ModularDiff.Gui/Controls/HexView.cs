@@ -52,6 +52,11 @@ public sealed class HexView : FrameworkElement, IScrollInfo
         CoerceOffsets(); InvalidateMeasure(); InvalidateVisual(); ScrollOwner?.InvalidateScrollInfo();
     }
 
+    /// <summary>Same, with the differing segments as plain offset-length pairs — for a host that
+    /// does not name the model's record type.</summary>
+    public void SetContent(byte[] left, byte[] right, IReadOnlyList<(long Offset, long Length)> segments, string? editablePath = null) =>
+        SetContent(left, right, segments.Select(segment => new ByteDiff(segment.Offset, segment.Length)).ToArray(), editablePath);
+
     public void GoToOffset(long offset)
     {
         if (offset < 0 || offset >= _left.Length) return;

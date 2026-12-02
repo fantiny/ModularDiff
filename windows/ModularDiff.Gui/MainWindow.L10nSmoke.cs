@@ -118,7 +118,7 @@ public partial class MainWindow
             if (pluginMessages.Length > 0) throw new InvalidOperationException("Plugin messages did not follow the language: " + pluginMessages);
             // An earlier "invalid path" check of this smoke left its error tooltip open on the left box
             // (it closes by itself after a few seconds); finish it now so the regular hint is back.
-            if (LeftPath.ToolTip is ToolTip { IsOpen: true } stale) { stale.IsOpen = false; UpdatePathBoxTips(); }
+            if ((ToolTip)FindResource("PathErrorTip") is { IsOpen: true } stale) stale.IsOpen = false;
             string pathHint = (LeftPath.ToolTip as string) ?? $"<{LeftPath.ToolTip?.GetType().Name ?? "null"}>";
             if (!pathHint.EndsWith(Lang.Get("path_tip"), StringComparison.Ordinal))
                 throw new InvalidOperationException($"The path-box hint did not follow the language; got: '{pathHint}'.");
@@ -168,13 +168,13 @@ public partial class MainWindow
             await CloseAllTabs();
             LeftPath.Text = Path.GetFullPath(Arg("--left")!); RightPath.Text = Path.GetFullPath(Arg("--right")!);
             await CommitPathBarAsync();
-            if (_textSessions.Count != 1 || _activeSession is not { IsBlank: false } || _fileResult is null || !ViewModel.IsTextView)
+            if (_textSessions.Count != 1 || _activeSession is not { IsBlank: false } || _fileResult is null || !Comparison.IsTextView)
                 throw new InvalidOperationException("Without a folder comparison, a file pair typed into the path bar must load into the active blank tab.");
             string samples = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Arg("--left")!))!, ".."));
             LeftPath.Text = Path.Combine(samples, "left"); RightPath.Text = Path.Combine(samples, "right");
             await CommitPathBarAsync();
-            if (_folderResult is null || !ViewModel.IsFolderView)
-                throw new InvalidOperationException("Two folders typed into the path bar must start a folder comparison.");
+            if (_folderResult is null || !Comparison.IsFolderView)
+                throw new InvalidOperationException($"Two folders typed into the path bar must start a folder comparison (folder={_folderResult is not null}, folderView={Comparison.IsFolderView}, busy={Comparison.IsBusy}, paths={LeftPath.Text} / {RightPath.Text}, status='{Status.Text}').");
         }
         await CloseAllTabs();   // leaves one active blank tab, as after "close all tabs" in the UI
         if (_folderResult is null || _tree is null) throw new InvalidOperationException("Smoke precondition: a loaded folder comparison.");
@@ -186,11 +186,11 @@ public partial class MainWindow
         // extra tab) and the Folder tab keeps its comparison. A root compare used to wipe it.
         LeftPath.Text = left; RightPath.Text = right;
         await CommitPathBarAsync();
-        if (_textSessions.Count != tabs || _activeSession is not { IsBlank: false } || _textFile is null || !ViewModel.IsTextView)
+        if (_textSessions.Count != tabs || _activeSession is not { IsBlank: false } || _textFile is null || !Comparison.IsTextView)
             throw new InvalidOperationException($"A file pair typed into the path bar must load into the active blank tab (tabs {_textSessions.Count} → expected {tabs}, "
                 + $"blank={_activeSession?.IsBlank}, file={_textFile is not null}, textView={TextView.Visibility}, status='{Status.Text}').");
         if (_folderResult is null || _tree is null || LeftFolders.Rows.Count == 0)
-            throw new InvalidOperationException("Comparing a file pair from the path bar must not wipe the folder comparison.");
+            throw new InvalidOperationException($"Comparing a file pair from the path bar must not wipe the folder comparison (folder={_folderResult is not null}, tree={_tree is not null}, rows={LeftFolders.Rows.Count}, vmRows={Folder.Rows.Count}, status='{Status.Text}').");
 
         // A wrong path: the reason is shown at the offending box and the committed pair is restored.
         string shownLeft = LeftPath.Text;
@@ -198,11 +198,13 @@ public partial class MainWindow
         await CommitPathBarAsync();
         if (!string.Equals(LeftPath.Text, shownLeft, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("An invalid path must restore the committed pair in the path boxes.");
-        if (LeftPath.ToolTip is not ToolTip { IsOpen: true, Content: string reason } || !reason.Contains("__no_such_file__", StringComparison.Ordinal))
-            throw new InvalidOperationException("An invalid path must be flagged by an open tooltip on the offending box.");
+        var errorTip = (ToolTip)FindResource("PathErrorTip");   // the view shows the reason the view model reported, at the box at fault
+        if (!errorTip.IsOpen || !ReferenceEquals(errorTip.PlacementTarget, LeftPath)
+            || errorTip.Content is not string reason || !reason.Contains("__no_such_file__", StringComparison.Ordinal))
+            throw new InvalidOperationException($"An invalid path must be flagged by an open tooltip on the offending box (open={errorTip.IsOpen}, at={(errorTip.PlacementTarget as FrameworkElement)?.Name}, content='{errorTip.Content}').");
 
         // The Folder tab still lists its rows and restores the directory roots.
-        FolderTab.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Invoke(FolderTab);   // what a click ends in: the command runs
         if (LeftFolders.Rows.Count == 0 || !string.Equals(LeftPath.Text, _folderResult.LeftPath, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The Folder tab lost its comparison after a path-bar file compare.");
 
@@ -219,7 +221,7 @@ public partial class MainWindow
             UpdateLayout();
             if (tab.ActualWidth > tab.MaxWidth + 0.5)
                 throw new InvalidOperationException($"Tab is wider than the shared maximum ({tab.ActualWidth:0} > {tab.MaxWidth:0}).");
-            var panel = tab.Content as DockPanel ?? throw new InvalidOperationException("Tab caption layout changed.");
+            var panel = FindChildren<DockPanel>(tab).FirstOrDefault() ?? throw new InvalidOperationException("Tab caption layout changed.");
             var caption = panel.Children.OfType<TextBlock>().Single(); var close = panel.Children.OfType<Button>().Single();
             if (caption.TextTrimming != TextTrimming.CharacterEllipsis)
                 throw new InvalidOperationException("The tab caption must trim with an ellipsis.");
@@ -232,7 +234,7 @@ public partial class MainWindow
         await BinaryTabSwitchSmokeAsync();
         await TabStripSmokeAsync();
         await CloseAllTabs();
-        FolderTab.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Invoke(FolderTab);   // what a click ends in: the command runs
     }
 
     /// <summary>Many long-named tabs: no tab grows past the Folder tab, captions stay
@@ -368,7 +370,7 @@ public partial class MainWindow
                 throw new InvalidOperationException("Switching back to the text tab must hide the hex view.");
             // The titles above the panes belong to the active tab as well.
             if (!string.Equals(LeftFileTitle.Text, textLeft, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"The file title belongs to another tab: '{LeftFileTitle.Text}'.");
+                throw new InvalidOperationException($"The file title belongs to another tab: '{LeftFileTitle.Text}' (vm='{Text.LeftFileTitle}', blank={_activeSession?.IsBlank}, buffer={_leftBuffer?.Path}, same={ReferenceEquals(_activeSession, textTab)}, onScreen={ReferenceEquals(Text.Session, textTab)}).");
         }
         finally { try { Directory.Delete(directory, true); } catch { /* locked temp files go away with the process */ } }
     }

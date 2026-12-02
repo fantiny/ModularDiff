@@ -61,6 +61,41 @@ public sealed partial class FolderViewModel : ObservableObject
     public int VisibleFiles => _rows.Count(node => !node.IsDirectory);
     public int TotalFiles => _tree?.All.Count(node => !node.IsDirectory) ?? 0;
 
+    /// <summary>"N visible files / M files", as the folder toolbar shows it at the right. Both counts
+    /// come from the tree: the result the comparison was handed is the root wave alone while a scan
+    /// runs, and it counts the folder entries too.</summary>
+    public string SummaryText => Tree is null ? "" : Lang.Get("folder_visible_summary", VisibleFiles, TotalFiles);
+
+    /// <summary>While set, a selection change does not reword the status line: the selection moved
+    /// because a file was opened or the folders were compared again, not by hand.</summary>
+    public bool SelectionStatusSuspended { get; set; }
+
+    /// <summary>What the status line says about the two sides' picks: the pair they will be compared
+    /// as, the row's description when one row is picked, nothing when none is.</summary>
+    public string? SelectionStatus()
+    {
+        FolderNode? left = Left.Primary, right = Right.Primary;
+        if (FolderOpenPlan.IsCrossPair(left, right)) return Lang.Get("status_will_compare", left!.Name, right!.Name);
+        if (left is FolderNode node || right is FolderNode) return (left ?? right)!.Description;
+        return null;
+    }
+
+    /// <summary>A row is to be scrolled into view in both lists (previous/next difference).</summary>
+    public event Action<FolderNode>? RevealRequested;
+
+    /// <summary>Previous/next changed file among the rows, starting from the left side's pick; the
+    /// left side selects it and both lists scroll it into view.</summary>
+    public void NavigateChanged(int direction)
+    {
+        var changed = Rows.Where(node => !node.IsDirectory && node.Status != FileStatus.Equal).ToArray();
+        if (changed.Length == 0) return;
+        int index = Array.IndexOf(changed, Left.Primary);
+        if (index < 0) index = direction > 0 ? -1 : 0;
+        FolderNode node = changed[(index + direction + changed.Length) % changed.Length];
+        Left.Select(node);
+        RevealRequested?.Invoke(node);
+    }
+
     /// <summary>Shows another tree — or none. With <paramref name="keepState"/>, the open folders and
     /// each side's selection are carried over by path: for the tree rebuilt from a finished
     /// comparison, or after a sync. Without it, nothing is carried over: every folder closed,
@@ -95,8 +130,8 @@ public sealed partial class FolderViewModel : ObservableObject
     /// <summary>Computes the rows again: the tree changed in place — the scan found more, a file resolved.</summary>
     public void RefreshRows() => Refilter();
 
-    /// <summary>Asks for the selection to be opened, as <see cref="FolderOpenPlan"/> decides.</summary>
-    public void RequestOpen()
+    /// <summary>The Open button and Enter: open the selection, as <see cref="FolderOpenPlan"/> decides.</summary>
+    [RelayCommand] public void RequestOpen()
     {
         FolderOpenPlan plan = FolderOpenPlan.For(Left.Primary, Right.Primary);
         if (plan.Open == FolderOpen.ToggleFolder) Toggle(plan.Left!);

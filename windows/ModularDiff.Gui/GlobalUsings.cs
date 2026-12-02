@@ -1,7 +1,8 @@
 // What every file of the view layer shares: the presentation layer it binds to, and the language
 // engine the view's own captions come from.
-global using CommunityToolkit.Mvvm.Input;
 global using ModularDiff.Presentation.Abstractions;
+global using ModularDiff.Presentation.Comparison;
+global using ModularDiff.Presentation.Editing;
 global using ModularDiff.Presentation.Folders;
 global using ModularDiff.Presentation.Merge;
 global using ModularDiff.Presentation.Sessions;

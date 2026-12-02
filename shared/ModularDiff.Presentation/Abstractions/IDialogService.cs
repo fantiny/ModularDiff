@@ -19,7 +19,7 @@ public interface IDialogService
     DialogAnswer Ask(string message, string title, DialogButtons buttons = DialogButtons.YesNoCancel, DialogIcon icon = DialogIcon.Warning);
 
     /// <summary>A message with an OK button.</summary>
-    void Inform(string message, string title);
+    void Inform(string message, string title, DialogIcon icon = DialogIcon.Information);
 
     /// <summary>An existing file, or null.</summary>
     string? PickFile(string title);
@@ -53,3 +53,50 @@ public interface IUiDispatcher
     /// until the returned handle is disposed.</summary>
     IDisposable Every(TimeSpan interval, Action tick);
 }
+
+/// <summary>What a view model may ask of the host's windows and of the desktop shell.</summary>
+public interface IWindowService
+{
+    void OpenMainWindow();
+    void OpenMergeTool();
+
+    /// <summary>The folder-sync preview: what the user decided, or null when it was dismissed.</summary>
+    SyncResult? ShowSyncPreview(SyncPlan plan, ISyncPreview preview, ISyncExecutor executor, string scope, SyncSafetyContext? safety);
+
+    /// <summary>The sync history and recovery window; true when a recovery was attempted there.</summary>
+    bool ShowSyncHistory(SyncSafetyContext context, ISyncRecovery recovery);
+}
+
+/// <summary>The system clipboard, as the editor's context menu needs it.</summary>
+public interface IClipboardService
+{
+    bool ContainsText();
+    string GetText();
+
+    /// <summary>Sets the clipboard's text; false when another process holds the clipboard (never throws).</summary>
+    bool TrySetText(string text);
+}
+
+/// <summary>Reveals files in the desktop's file manager.</summary>
+public interface IShellService
+{
+    void RevealInFileExplorer(string path);
+}
+
+/// <summary>Whether the shell's context menu is registered: anything at all, and the build in use.</summary>
+public sealed record ExplorerRegistration(bool Any, bool Current);
+
+/// <summary>The desktop shell's context-menu registration, behind an interface so the settings
+/// view model needs no Windows-specific type.</summary>
+public interface IExplorerIntegration
+{
+    ExplorerRegistration RegistrationStatus();
+    bool SupportsClassicMenu { get; }
+    bool IsClassicMenuConfigured();
+    void SetClassicMenu(bool classic);
+    void Install();
+    void Uninstall();
+}
+
+/// <summary>Where the view should put the keyboard focus when a view model asks for it.</summary>
+public enum FocusTarget { Find, Replace, FolderSearch, LeftPane, RightPane, LeftPath, RightPath }
