@@ -84,11 +84,12 @@ CLI 退出码：`0` 相同、`1` 有差异、`2` 错误或比较不完整、`130
 ```text
 shared/                           两个 GUI 共用的实现
   ModularDiff.Contracts/          插件契约与 UI 无关模型
-  ModularDiff.Core/               插件加载、依赖校验、比较调度、ComparisonSession（编辑状态单一真源）、三路合并
+  ModularDiff.Core/               插件加载、依赖校验、比较调度、ComparisonSession（一个文件标签页编辑状态的单一真源）、三路合并
+  ModularDiff.Presentation/       WPF 的表示层：视图模型与应用服务（MVVM），不引用任何 UI 框架
   ModularDiff.Cli/                跨平台命令行宿主
   plugins/                        算法、比较、编辑、合并、同步、备份、格式化、行拆分与展示插件
 windows/
-  ModularDiff.Gui/                WPF 界面（多会话标签、编辑器操作、文件转换、布局切换）
+  ModularDiff.Gui/                WPF 视图层：XAML 绑定、行为类、对话框/剪贴板/Shell 等宿主服务、DI 组合根
   ModularDiff.ShellExt/           Explorer 右键菜单 COM 扩展（NativeAOT 原生 DLL）
 cross-platform/
   ModularDiff.Desktop/            Avalonia 界面（共享 ComparisonSession）
@@ -103,18 +104,24 @@ ModularDiff.CrossPlatform.sln     共享项目 + Avalonia + 测试（任意平�
 
 三个宿主（CLI、WPF、Avalonia）只引用 Core / Contracts，不引用任何内置插件程序集；GUI 下拉框中的算法、模块、格式列表全部来自插件目录。跨平台构建不需要 Windows Desktop SDK。插件目录在应用启动时加载一次（`App.Plugins`），所有窗口共享。
 
-**架构分层**（关注点分离与 MVVM）：
+**架构分层**（WPF 端：Model → Presentation → View，按官方 MVVM 指南）：
 
-- **Model 层（`ModularDiff.Contracts` + `ModularDiff.Core`）**：`ComparisonSession` 是编辑状态的唯一真源——拥有缓冲、比较结果、展示、选项、算法、版本计数；`PluginCatalog` 管理插件加载与依赖隔离；`ThreeWayMerger` 提供 diff3 合并。不依赖任何表示层或 UI 框架。
-- **Presentation 层（`shared/ModularDiff.Presentation`，基于 `CommunityToolkit.Mvvm`）**：与 UI 框架完全解耦的 ViewModel 与抽象服务层——`MainViewModel`、`FolderViewModel`、`TabsViewModel`、`TextSessionViewModel`、`TextViewModel`、`StatusBarViewModel`、`LanguageViewModel`、`SessionsViewModel`、`MergeViewModel` 以及 `Lang` 语言引擎；通过 `IDialogService`、`IUiDispatcher`、`IWindowService` 与宿主解耦，可在无窗口环境下直接单元测试。
-- **View 层（`windows/ModularDiff.Gui` / `cross-platform/ModularDiff.Desktop`）**：WPF 端在 `App.xaml.cs` 通过 `Microsoft.Extensions.DependencyInjection` 组装依赖注入组合根，主窗口通过 `DataContext` 绑定 ViewModel 属性与 `RelayCommand`；由 `ArchitectureGuardTests` 守卫三层依赖边界与 code-behind 约束。
+- **Model 层（`ModularDiff.Contracts` + `ModularDiff.Core`）**：插件契约、`PluginCatalog` 插件加载与依赖隔离、`ComparisonEngine` 比较调度、`ComparisonSession`（一个文件标签页的编辑状态——缓冲区、缓冲区比较、对齐展示、版本号——的单一真源）、`ThreeWayMerger` 三路合并、`SessionStore`。不依赖表示层，也不依赖任何 UI 框架。
+- **Presentation 层（`shared/ModularDiff.Presentation`，`CommunityToolkit.Mvvm`）**：应用的全部状态与决策，以视图模型组织，**不引用任何 UI 框架**（`ArchitectureGuardTests` 守卫）：
+  - `MainViewModel` 是窗口绑定的根，也是各部分相遇的地方（目录视图请求打开的文件由比较打开；比较完成后会话列表记为最近；选中的会话应用到选项并比较）；`StatusBarViewModel`、`LanguageViewModel`、`ThemeViewModel`。
+  - `ComparisonViewModel`：根比较（目录扫描流式进入 `FolderViewModel` 的树）、路径栏的提交与校验、文件对的打开与标签页生命周期、导出、导航、目录右键操作；`CompareOptionsViewModel`：比较选项与插件选择；`TabsViewModel`/`TextSessionViewModel`：每个标签页的状态就是该标签页对象（其核心 `ComparisonSession`）；`TextViewModel`：屏幕上那个标签页的标题、消息、查找替换、视图开关，以及编辑管线（编辑、撤销重做、块合并、编辑后的重比、行工具、手动对齐）；`EditingViewModel`：保存/撤销/重做/块复制的命令与可用状态、离开守卫。
+  - `SessionsViewModel`、`FolderSyncViewModel`、`SyncPreviewViewModel`、`SyncHistoryViewModel`、`ExplorerSettingsViewModel`、`MergeViewModel`，以及 `Lang` 语言引擎。
+  - 视图模型需要窗口才能做的事都经由抽象：`IDialogService`（弹窗/文件对话框/输入）、`IUiDispatcher`（UI 线程与定时器）、`IWindowService`（开窗、同步对话框）、`IClipboardService`、`IShellService`、`IExplorerIntegration`、`IBinaryViewHost`（十六进制/图片面板）。视图模型只用事件向视图提出**纯视觉请求**（滚动到某行、放置光标、移动焦点、显示菜单模型 `MenuAction`）。
+- **View 层（`windows/ModularDiff.Gui`）**：XAML 只有绑定——没有 `Click`/`SelectionChanged` 等事件处理器，快捷键以 `PreviewKeyBinding` 声明，滚轮/滚动同步/拖放/标签标题裁剪由行为类承担；窗口 code-behind 只做需要控件的事（把面板的光标与选区报告给视图模型、执行视图模型的视觉请求、布局重排、作为十六进制/图片面板的宿主），不命名引擎/模型类型、不打开对话框、不写视图模型拥有的控件状态（`ArchitectureGuardTests` 守卫）。宿主服务 `WpfDialogService`/`WpfUiDispatcher`/`WpfWindowService`/`WpfClipboardService`/`WpfShellService`/`WpfExplorerIntegration` 在 `App.xaml.cs` 的组合根（`Microsoft.Extensions.DependencyInjection`）注册；视图模型按作用域注册，**每个窗口一个作用域**，窗口关闭时释放。
 
 ```mermaid
 flowchart LR
     CLI[CLI 宿主] --> Core[Core / PluginCatalog]
-    GUI[WPF 宿主] --> Core
+    GUI[WPF 视图层<br/>MainWindow.xaml + 行为类] -->|DataContext 绑定| Presentation[Presentation 层<br/>视图模型，无 UI 框架引用]
+    Presentation -->|抽象服务 IDialogService / IUiDispatcher / IWindowService| GUI
+    Presentation --> Core
     Desktop[Avalonia 宿主] --> Core
-    Core --> Session[ComparisonSession<br/>编辑状态单一真源]
+    Core --> Session[ComparisonSession<br/>一个标签页编辑状态的单一真源]
     Session --> Directory[目录比较插件]
     Session --> File[文件比较插件]
     Directory -->|IPluginResolver / files| File
@@ -123,8 +130,10 @@ flowchart LR
     Patience -->|无唯一锚点时回退| Myers
     Core --> Format[IResultFormatter / Text/JSON/HTML]
     Core --> Merge[ThreeWayMerger / diff3]
-    GUI --> Presentation[ITextPresentation / SideBySide]
+    Presentation -->|ITextPresentation / SideBySide| File
 ```
+
+测试分层与分层对应：`tests/ModularDiff.Tests` 里的 `PresentationTests`/`ViewModelTests` 在没有窗口的情况下直接驱动视图模型（真实的临时文件与插件，对话框/窗口/Shell 用桩）；`ArchitectureGuardTests` 守卫三层边界；`tests/cli-smoke.ps1 -Gui` 的 23 项端到端检查用真实指针与键盘输入驱动真正的窗口。
 
 ## 插件系统
 
