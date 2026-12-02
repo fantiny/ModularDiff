@@ -2,13 +2,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using ModularDiff.Contracts;
 using ModularDiff.Core;
-using ModularDiff.Presentation.Abstractions;
 using ModularDiff.Presentation.Folders;
-using ModularDiff.Presentation.Merge;
-using ModularDiff.Presentation.Sessions;
-using ModularDiff.Presentation.Shell;
-using ModularDiff.Presentation.Tabs;
-using ModularDiff.Presentation.Text;
 using static ModularDiff.Contracts.FileStatus;
 using Lang = ModularDiff.Presentation.Localization.Lang;
 
@@ -402,70 +396,6 @@ internal static class PresentationTests
             return Task.CompletedTask;
         });
 
-        await test("MainViewModel: shell state, path browsing and window commands run without a window", () =>
-        {
-            var dialogs = new StubDialogService { FilePick = "/tmp/picked.txt", FolderPick = "/tmp/picked-dir" };
-            var windows = new StubWindowService();
-            using var vm = new MainViewModel(new FolderViewModel(), new TabsViewModel(), new TextViewModel(), new StatusBarViewModel(), new LanguageViewModel(), new SessionsViewModel(), dialogs, new ImmediateDispatcher(), windows);
-
-            Check(vm.IsFolderView && !vm.IsTextView, "starts on folder view");
-            var changed = new List<string?>();
-            vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
-            vm.IsTextView = true;
-            Check(vm.IsTextView && !vm.IsFolderView && changed.Contains(nameof(MainViewModel.IsFolderView)), "IsTextView notifies IsFolderView");
-
-            vm.BrowseLeftFileCommand.Execute(null);
-            vm.BrowseRightFolderCommand.Execute(null);
-            Check(vm.LeftPath == "/tmp/picked.txt" && vm.RightPath == "/tmp/picked-dir", "browse commands update path properties via IDialogService");
-
-            vm.NewWindowCommand.Execute(null);
-            vm.OpenMergeToolCommand.Execute(null);
-            Check(windows.MainWindows == 1 && windows.MergeTools == 1, "window commands delegate to IWindowService");
-
-            var statusProps = new List<string?>();
-            vm.Status.PropertyChanged += (_, e) => statusProps.Add(e.PropertyName);
-            vm.Status.Text = "ready";
-            vm.Status.EditStatus = "modified";
-            Check(statusProps.Contains(nameof(StatusBarViewModel.Text)) && statusProps.Contains(nameof(StatusBarViewModel.EditStatus)), "StatusBarViewModel raises change notifications");
-
-            // TabsViewModel tracks open sessions, active flag, pair lookup, and dirty title marker without WPF.
-            var tabA = new TextSessionViewModel { LeftPath = "a.txt", RightPath = "b.txt", Title = "a.txt" };
-            var tabB = new TextSessionViewModel { LeftPath = "", RightPath = "", IsBlank = true };
-            vm.Tabs.Add(tabA); vm.Tabs.Add(tabB);
-            vm.Tabs.Active = tabA;
-            Check(tabA.IsActive && !tabB.IsActive && ReferenceEquals(vm.Tabs.FindByPair("A.TXT", "B.TXT"), tabA), "TabsViewModel tracks active tab and case-insensitive pair lookup");
-            tabA.IsDirty = true;
-            Check(tabA.DisplayTitle == "* a.txt", "dirty tab prefixes title with asterisk");
-            vm.Tabs.Active = tabB;
-            Check(!tabA.IsActive && tabB.IsActive, "switching active tab updates IsActive on both");
-            vm.Tabs.Remove(tabB);
-            Check(vm.Tabs.Active is null && vm.Tabs.Sessions.Count == 1, "removing the active tab clears Active");
-
-            // TextViewModel zoom commands clamp to [10, 24] and surface flags follow Surface.
-            for (int i = 0; i < 20; i++) vm.Text.ZoomInCommand.Execute(null);
-            Check(vm.Text.CodeFontSize == 24, "ZoomIn clamps at 24");
-            for (int i = 0; i < 30; i++) vm.Text.ZoomOutCommand.Execute(null);
-            Check(vm.Text.CodeFontSize == 10, "ZoomOut clamps at 10");
-            vm.Text.Surface = TextSurfaceMode.Hex;
-            Check(vm.Text.IsHexVisible && !vm.Text.IsPictureVisible && !vm.Text.IsEmptyVisible, "Surface drives visibility flags");
-
-            // MergeViewModel delegates file picking to IDialogService without WPF.
-            var mergeVm = new MergeViewModel(dialogs);
-            mergeVm.BrowseBaseCommand.Execute(null);
-            mergeVm.BrowseLeftCommand.Execute(null);
-            mergeVm.BrowseRightCommand.Execute(null);
-            Check(mergeVm.BasePath == "/tmp/picked.txt" && mergeVm.LeftPath == "/tmp/picked.txt" && mergeVm.RightPath == "/tmp/picked.txt", "MergeViewModel browse commands use IDialogService");
-
-            // SessionsViewModel manages named and recent sessions against SessionStore.
-            var storePath = Path.Combine(temp, "presentation-sessions.json");
-            var sessionsVm = new SessionsViewModel(storePath);
-            sessionsVm.SaveNamed(new SavedSession("demo", "L", "R", "myers", false, false, false, true, DateTime.UtcNow));
-            Check(sessionsVm.Named.Count == 1 && sessionsVm.Named[0].Name == "demo", "SessionsViewModel saves and reloads named sessions");
-            sessionsVm.DeleteNamed("demo");
-            Check(sessionsVm.Named.Count == 0, "SessionsViewModel deletes named sessions");
-            return Task.CompletedTask;
-        });
-
         await test("Lang: the packs load with the same keys, and a message the active pack lacks is shown in English without English having been applied first", () =>
         {
             // Lang looks for its packs next to the application, where the test suite has none: load the sources instead.
@@ -518,33 +448,6 @@ internal static class PresentationTests
 
     private static FolderTree Build(ComparisonResult result) => FolderTree.Build(result, CancellationToken.None);
 
-    private sealed class StubDialogService : IDialogService
-    {
-        public string? FilePick { get; set; }
-        public string? FolderPick { get; set; }
-        public DialogAnswer Ask(string message, string title, DialogButtons buttons = DialogButtons.YesNoCancel, DialogIcon icon = DialogIcon.Warning) => DialogAnswer.Yes;
-        public void Inform(string message, string title) { }
-        public string? PickFile(string title) => FilePick;
-        public string? PickFolder(string title) => FolderPick;
-        public string? PickSaveFile(string title, string filter, string defaultExtension, string fileName) => FilePick;
-        public string? Prompt(string title, string hint, string initial, string confirmKey) => initial;
-    }
-
-    private sealed class StubWindowService : IWindowService
-    {
-        public int MainWindows { get; private set; }
-        public int MergeTools { get; private set; }
-        public void OpenMainWindow() => MainWindows++;
-        public void OpenMergeTool() => MergeTools++;
-    }
-
-    private sealed class ImmediateDispatcher : IUiDispatcher
-    {
-        public Task InvokeAsync(Action action) { action(); return Task.CompletedTask; }
-        public void Post(Action action) => action();
-        public IDisposable Every(TimeSpan interval, Action tick) => new Noop();
-        private sealed class Noop : IDisposable { public void Dispose() { } }
-    }
     private static FileComparison Entry(string path, FileStatus status, string? note = null) => new(path, status, [], Note: note);
     private static FileComparison Folder(string path, FileStatus status) => new(path, status, [], IsDirectory: true);
     private static ComparisonResult Result(string left, string right, params FileComparison[] files) => new(left, right, "directories", "myers", files, []);

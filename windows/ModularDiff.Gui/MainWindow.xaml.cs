@@ -103,7 +103,7 @@ public partial class MainWindow : Window, IBinaryViewHost
         else if (arguments.Contains("--auto-compare")) Loaded += async (_, _) =>
         {
             try { await ViewModel.Comparison.CompareAndTrackSessionAsync(); }
-            catch (Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "md-crash.log"), ex.ToString()); ViewModel.Status.Text = Lang.Get("status_auto_compare_failed", Lang.Text(ex.Message)); }
+            catch (Exception ex) { ViewModel.ReportAutoCompareFailure(ex); }
         };
         if (arguments.Contains("--wrap")) Text.WordWrap = true;
     }
@@ -257,7 +257,7 @@ public partial class MainWindow : Window, IBinaryViewHost
         var issues = new List<string>(ViewModel.DeclarativeIssues);
         issues.AddRange(Controls.Theme.LoadDiagnostics);
         if (issues.Count == 0) return;
-        ViewModel.Status.Text = Lang.Get("status_declarative_failed", issues.Count);
+        ViewModel.ReportDeclarativeIssues(issues.Count);
         ViewModel.Dialogs.Inform(Lang.Get("dlg_declarative_body", string.Join("\n  ", issues)), Lang.Get("dlg_declarative_title"), DialogIcon.Warning);
     }
 
@@ -265,7 +265,6 @@ public partial class MainWindow : Window, IBinaryViewHost
     /// once on the offending box (a status line at the bottom of the window is easy to miss).</summary>
     private void ShowPathError(TextBox box, string reason)
     {
-        ViewModel.Status.Text = reason;
         var hint = (ToolTip)FindResource("PathErrorTip");
         hint.Content = reason;
         hint.PlacementTarget = box;

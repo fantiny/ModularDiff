@@ -348,6 +348,7 @@ try
     await DirectoryScanTests.Run(engine, catalog, temp, Test);
     await ArchitectureGuardTests.Run(Test);
     await PresentationTests.Run(engine, temp, Test);
+    await ViewModelTests.Run(catalog, temp, Test);
     await WpfViewGuardTests.Run(Test);
     await Test("Invalid paths and unavailable algorithms fail explicitly", async () =>
     {

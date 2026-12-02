@@ -1,103 +1,45 @@
 using System.Windows;
-using System.Windows.Controls;
-using ModularDiff.Contracts;
 using ModularDiff.Gui.Controls;
+using ModularDiff.Presentation.Sync;
 
 namespace ModularDiff.Gui;
 
-public sealed record SyncOperationRow(SyncOperation Operation)
-{
-    public string Time => Operation.CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
-    public int Count => Operation.Entries.Count;
-    public string State => Operation.State switch
-    {
-        "Running" => Lang.Get("sync_op_running"),
-        "Completed" => Lang.Get("sync_op_completed"),
-        "Partial" => Lang.Get("sync_op_partial"),
-        "Cancelled" => Lang.Get("sync_op_cancelled"),
-        "RecoveryPartial" => Lang.Get("sync_op_recovery_partial"),
-        "Restored" => Lang.Get("sync_op_restored"),
-        _ => Operation.State,
-    };
-}
-public sealed class RecoveryRow(RecoveryItem item)
-{
-    public RecoveryItem Item => item;
-    public bool CanRestore => item.CanRestore;
-    public bool Selected { get; set; } = item.CanRestore;
-}
+/// <summary>The sync history window. Everything in it is the <see cref="SyncHistoryViewModel"/>'s;
+/// the window localizes its chrome, reads the journal when it opens, keeps itself open while a
+/// restore runs, and closes when asked.</summary>
 public partial class SyncHistoryWindow : Window
 {
-    private readonly SyncSafetyContext _context;
-    private readonly ISyncRecovery _recovery;
-    private CancellationTokenSource? _cancellation;
-    private int _version;
-    private bool _running;
-    public bool RecoveryAttempted { get; private set; }
-    public IReadOnlyList<RecoveryRow> Rows { get; private set; } = [];
-    public SyncHistoryWindow(SyncSafetyContext context, ISyncRecovery recovery)
+    public SyncHistoryViewModel ViewModel { get; }
+
+    public SyncHistoryWindow(SyncHistoryViewModel viewModel)
     {
-        InitializeComponent(); _context = context; _recovery = recovery;
-        LocalizeChrome();
-        StoreLabel.Text = context.StoreRoot; StoreLabel.ToolTip = Lang.Get("sync_hist_store_tip", context.StoreRoot);
-        Loaded += async (_, _) => await ReloadAsync();
-        Closing += (_, e) => { if (_running) { e.Cancel = true; _cancellation?.Cancel(); } };
-        Closed += (_, _) => { _version++; _cancellation?.Cancel(); };
+        ViewModel = viewModel;
+        InitializeComponent();
+        DataContext = viewModel;
+        Loc.Apply(this);   // window title, button tips and column headers: the keys live in the XAML
+        Lang.Changed += Relocalize;
+        viewModel.Relocalize();
+        viewModel.CloseRequested += Close;
+        Loaded += async (_, _) => await viewModel.ReloadAsync();
+        Closing += (_, e) => { if (viewModel.IsRunning) { e.Cancel = true; viewModel.StopCommand.Execute(null); } };
+        Closed += (_, _) => { Lang.Changed -= Relocalize; viewModel.CloseRequested -= Close; viewModel.Closed(); };
     }
-    // Window title, button tips and column headers: the keys live in the XAML.
-    private void LocalizeChrome() => Loc.Apply(this);
-    public async Task ReloadAsync(string? selectedId = null)
+
+    private void Relocalize()
     {
-        try
-        {
-            var listing = await _context.Journal.ListAsync(_context.StoreRoot);
-            var rows = listing.Operations.Select(o => new SyncOperationRow(o)).ToArray();
-            OperationsGrid.ItemsSource = rows;
-            Status.Text = listing.Errors.Count == 0
-                ? Lang.Get("sync_hist_count", rows.Length)
-                : Lang.Get("sync_hist_count_errors", rows.Length, listing.Errors.Count);
-            Status.ToolTip = string.Join("\n", listing.Errors.Select(Lang.Text));
-            OperationsGrid.SelectedItem = rows.FirstOrDefault(r => r.Operation.Id == selectedId) ?? rows.FirstOrDefault();
-        }
-        catch (Exception ex) { Status.Text = Lang.Get("sync_hist_read_failed", Lang.Text(ex.Message)); }
+        Loc.Apply(this);
+        ViewModel.Relocalize();
     }
-    private async void OperationSelected(object sender, SelectionChangedEventArgs e) => await PreviewSelectedAsync();
-    public async Task PreviewSelectedAsync()
-    {
-        int version = ++_version; RestoreButton.IsEnabled = false; Rows = []; EntriesGrid.ItemsSource = Rows;
-        if (OperationsGrid.SelectedItem is not SyncOperationRow selected) return;
-        Summary.Text = Lang.Get("sync_hist_validating");
-        try
-        {
-            var plan = await Task.Run(() => _recovery.PreviewAsync(_context, selected.Operation.Id));
-            if (version != _version) return;
-            Rows = plan.Items.Select(i => new RecoveryRow(i)).ToArray(); EntriesGrid.ItemsSource = Rows;
-            Summary.Text = Lang.Get("sync_hist_preview_summary", Rows.Count, Rows.Count(r => r.CanRestore), Rows.Count(r => !r.CanRestore));
-            RestoreButton.IsEnabled = Rows.Any(r => r.CanRestore) && !_running;
-        }
-        catch (Exception ex) { if (version == _version) Summary.Text = Lang.Get("sync_hist_preview_failed", Lang.Text(ex.Message)); }
-    }
-    private async void RestoreClick(object sender, RoutedEventArgs e) => await RestoreSelectedAsync();
-    public async Task RestoreSelectedAsync()
-    {
-        if (_running || OperationsGrid.SelectedItem is not SyncOperationRow selected) return;
-        var ids = Rows.Where(r => r.Selected && r.CanRestore).Select(r => r.Item.EntryId).ToArray(); if (ids.Length == 0) return;
-        _running = true; RecoveryAttempted = true; _version++; _cancellation?.Dispose(); _cancellation = new();
-        OperationsGrid.IsEnabled = EntriesGrid.IsEnabled = RefreshButton.IsEnabled = RestoreButton.IsEnabled = false; StopButton.IsEnabled = true;
-        try
-        {
-            var result = await Task.Run(() => _recovery.RestoreAsync(_context, selected.Operation.Id, ids, cancellationToken: _cancellation.Token));
-            Status.Text = Lang.Get("sync_hist_restored", result.Restored, result.Conflicts, result.Failed)
-                + (result.Cancelled ? Lang.Get("sync_hist_cancelled_suffix") : "");
-        }
-        catch (Exception ex) { Status.Text = Lang.Get("sync_hist_restore_incomplete", Lang.Text(ex.Message)); }
-        finally
-        {
-            _running = false; OperationsGrid.IsEnabled = EntriesGrid.IsEnabled = RefreshButton.IsEnabled = true; StopButton.IsEnabled = false;
-            string status = Status.Text; await ReloadAsync(selected.Operation.Id); Status.Text = status;
-        }
-    }
-    private async void RefreshClick(object sender, RoutedEventArgs e) => await ReloadAsync();
-    private void StopClick(object sender, RoutedEventArgs e) => _cancellation?.Cancel();
-    private void CloseClick(object sender, RoutedEventArgs e) => Close();
+
+    // The entries the smoke runs read and drive the history through; each is the view model's.
+
+    public bool RecoveryAttempted => ViewModel.RecoveryAttempted;
+
+    public System.Collections.ObjectModel.ObservableCollection<RecoveryRowViewModel> Rows => ViewModel.Entries;
+
+    public Task ReloadAsync() => ViewModel.ReloadAsync();
+
+    public Task PreviewSelectedAsync() => ViewModel.PreviewSelectedAsync();
+
+    public Task RestoreSelectedAsync() => ViewModel.RestoreSelectedAsync();
 }

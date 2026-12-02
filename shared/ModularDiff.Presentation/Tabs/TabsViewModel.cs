@@ -11,8 +11,8 @@ public sealed partial class TabsViewModel(PluginCatalog plugins) : ObservableObj
 {
     public ObservableCollection<TextSessionViewModel> Sessions { get; } = [];
 
-    /// <summary>Called for every tab the list creates — the owner gives the tab its commands.</summary>
-    public Action<TextSessionViewModel>? Created { get; set; }
+    /// <summary>Raised for every tab the list creates — the owner gives the tab its commands.</summary>
+    public event Action<TextSessionViewModel>? Created;
 
     /// <summary>Raised when <see cref="Active"/> changed to a tab: that tab is to be put on screen.
     /// Not raised when there is no active tab (the folder view) — nothing of a tab is on screen then.</summary>

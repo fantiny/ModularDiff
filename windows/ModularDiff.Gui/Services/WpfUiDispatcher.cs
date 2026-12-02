@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows;
 using ModularDiff.Contracts;
 using ModularDiff.Presentation.Abstractions;
+using ModularDiff.Presentation.Sync;
 
 namespace ModularDiff.Gui.Services;
 
@@ -91,15 +92,15 @@ public sealed class WpfWindowService : IWindowService
 
     public SyncResult? ShowSyncPreview(SyncPlan plan, ISyncPreview preview, ISyncExecutor executor, string scope, SyncSafetyContext? safety)
     {
-        var dialog = new SyncPreviewWindow(plan, preview, executor, scope, safety) { Owner = Owner };
+        var dialog = new SyncPreviewWindow(new SyncPreviewViewModel(plan, preview, executor, scope, safety)) { Owner = Owner };
         dialog.ShowDialog();
-        return dialog.Result;
+        return dialog.ViewModel.Result;
     }
 
     public bool ShowSyncHistory(SyncSafetyContext context, ISyncRecovery recovery)
     {
-        var window = new SyncHistoryWindow(context, recovery) { Owner = Owner };
+        var window = new SyncHistoryWindow(new SyncHistoryViewModel(context, recovery)) { Owner = Owner };
         window.ShowDialog();
-        return window.RecoveryAttempted;
+        return window.ViewModel.RecoveryAttempted;
     }
 }

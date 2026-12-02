@@ -58,10 +58,11 @@ public sealed partial class SessionsViewModel(string? storePath = null) : Observ
 
     /// <summary>Both lists, each behind its caption. With nothing to list the caption says so: an empty
     /// list reads as broken. Both lists show their caption afterwards — nothing is applied by that.</summary>
-    public void Reload()
+    public void Reload() => Reload(SelectedNamedSession?.Name);
+
+    private void Reload(string? selectedName)
     {
         var saved = SessionStore.Load(storePath);
-        string? selectedName = SelectedNamedSession?.Name;
         _reloading = true;
         try
         {
@@ -84,8 +85,7 @@ public sealed partial class SessionsViewModel(string? storePath = null) : Observ
     public void Save(SavedSession session)
     {
         SessionStore.Save(SessionStore.Load(storePath).UpsertNamed(session), storePath);
-        Reload();
-        SelectedNamed = Named.FirstOrDefault(entry => entry.Session?.Name == session.Name) ?? SelectedNamed;
+        Reload(session.Name);   // the saved entry is what the box shows afterwards — not a choice to apply it
     }
 
     /// <summary>The session to delete: the one chosen in the named list.</summary>

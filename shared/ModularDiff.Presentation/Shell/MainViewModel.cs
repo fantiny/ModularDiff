@@ -86,6 +86,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (value) Explorer.Refresh();
     }
 
+    // ── what the view reports back ──
+
+    /// <summary>Grammar, language or theme files did not load: the status line counts them (the view shows the list).</summary>
+    public void ReportDeclarativeIssues(int count) => Status.Text = Lang.Get("status_declarative_failed", count);
+
+    /// <summary>An automatic comparison at start failed: the reason is kept on disk and said in the status line.</summary>
+    public void ReportAutoCompareFailure(Exception exception)
+    {
+        try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "md-crash.log"), exception.ToString()); } catch { /* best effort */ }
+        Status.Text = Lang.Get("status_auto_compare_failed", Lang.Text(exception.Message));
+    }
+
     // ── commands ──
 
     [RelayCommand] private void NewWindow() => _windows.OpenMainWindow();

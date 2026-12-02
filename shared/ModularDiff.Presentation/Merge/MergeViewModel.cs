@@ -72,17 +72,23 @@ public sealed partial class MergeViewModel : ObservableObject
             string baseText = await File.ReadAllTextAsync(BasePath);
             string leftText = await File.ReadAllTextAsync(LeftPath);
             string rightText = await File.ReadAllTextAsync(RightPath);
-            static string[] Split(string text) => text.Split(["\r\n", "\n", "\r"], StringSplitOptions.None);
-            var merged = await Task.Run(() => ThreeWayMerger.Merge(Split(baseText), Split(leftText), Split(rightText), "myers", _plugins));
+            var merged = await Task.Run(() => ThreeWayMerger.Merge(LinesOf(baseText), LinesOf(leftText), LinesOf(rightText), "myers", _plugins));
             string newLine = leftText.Contains("\r\n") ? "\r\n" : "\n";
             string composed = merged.Compose(Path.GetFileName(LeftPath), Path.GetFileName(RightPath), newLine);
-            Lines = composed.Replace("\r\n", "\n").Split('\n');
+            Lines = LinesOf(composed);
             EverMerged = true;
             ReadConflicts();
             StatusText = merged.Clean ? Lang.Get("merge_clean_status") : Lang.Get("merge_conflicts_status", merged.Conflicts);
             ResultChanged?.Invoke();
         }
         catch (Exception ex) { StatusText = Lang.Get("merge_failed", Lang.Text(ex.Message)); }
+    }
+
+    /// <summary>The lines of a file: one per newline, without the empty entry that follows the final one.</summary>
+    private static string[] LinesOf(string text)
+    {
+        string[] lines = text.Split(["\r\n", "\n", "\r"], StringSplitOptions.None);
+        return lines.Length > 0 && lines[^1].Length == 0 ? lines[..^1] : lines;
     }
 
     /// <summary>Re-reads the conflict markers of the result and refreshes what may be done with them.</summary>

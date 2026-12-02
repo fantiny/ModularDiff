@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ModularDiff.Contracts;
+using ModularDiff.Presentation.Sync;
 
 namespace ModularDiff.Gui;
 
@@ -48,10 +49,10 @@ public partial class MainWindow
             var planner = (ISyncPlanner)SyncPlannerBox.SelectedItem; var presenter = (ISyncPreview)SyncPreviewBox.SelectedItem; var executor = (ISyncExecutor)SyncExecutorBox.SelectedItem;
             var plan = await planner.PlanAsync(LeftPath.Text, RightPath.Text, SyncPaths(true), SyncMode.Bidirectional);
             Require(plan.Items.Single(i => i.RelativePath.EndsWith("changed.cs")).Conflict, "Bidirectional conflict not shown");
-            previewWindow = new(plan, presenter, executor, "测试范围：全部 3 个文件，含新增、覆盖与双向补齐", SafetyContext) { Owner = this };
+            previewWindow = new(new SyncPreviewViewModel(plan, presenter, executor, "测试范围：全部 3 个文件，含新增、覆盖与双向补齐", SafetyContext)) { Owner = this };
             previewWindow.Show(); await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             Require(!File.Exists(Path.Combine(RightPath.Text, "src", "added.cs")), "Preview wrote a file");
-            previewWindow.Close(); previewWindow = new(plan, presenter, executor, "全部文件 · 同名冲突在操作列选择方向", SafetyContext) { Owner = this };
+            previewWindow.Close(); previewWindow = new(new SyncPreviewViewModel(plan, presenter, executor, "全部文件 · 同名冲突在操作列选择方向", SafetyContext)) { Owner = this };
             previewWindow.Rows.Single(r => r.RelativePath.EndsWith("changed.cs")).Action = SyncAction.LeftToRight;
             previewWindow.Show(); await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             if (Arg("--screenshot") is string image)
@@ -64,12 +65,12 @@ public partial class MainWindow
                 using var stream = File.Create(Path.ChangeExtension(image, ".preview.png")); encoder.Save(stream);
             }
             await previewWindow.ExecuteAsync();
-            Require(previewWindow.Result?.Entries.Count(r => r.Outcome == SyncOutcome.Copied) == 3, "Preview execution");
+            Require(previewWindow.ViewModel.Result?.Entries.Count(r => r.Outcome == SyncOutcome.Copied) == 3, "Preview execution");
             previewWindow.Close(); previewWindow = null;
             await RefreshAfterSync(); Require(_folderResult?.HasDifferences == false, "Directory refresh after sync");
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             if (Arg("--screenshot") is string screenshot) SaveScreenshot(screenshot);
-            historyWindow = new(SafetyContext, (ISyncRecovery)SyncRecoveryBox.SelectedItem) { Owner = this };
+            historyWindow = new(new SyncHistoryViewModel(SafetyContext, (ISyncRecovery)SyncRecoveryBox.SelectedItem)) { Owner = this };
             historyWindow.Show(); await historyWindow.ReloadAsync(); await historyWindow.PreviewSelectedAsync();
             Require(historyWindow.Rows.Count(r => r.CanRestore) == 3, "Recovery preview did not offer all copied files");
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);

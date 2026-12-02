@@ -42,7 +42,7 @@ public sealed partial class ComparisonViewModel : ObservableObject, IDisposable
         _folder = folder; Options = options; _status = status; Editing = editing; Text = text; Tabs = tabs;
         _dialogs = dialogs; _dispatcher = dispatcher; _plugins = plugins; Shell = shell; Clipboard = clipboard; _engine = engine;
         Tabs.ActivationRequested += OnTabActivated;
-        Tabs.Created += session => session.Attach(this);
+        Tabs.Created += OnTabCreated;
         Text.EditStateChanged += OnTextStateChanged;
         Text.HunkAdvanceRequested += () => _ = Text.NavigateHunkAsync(1);   // like Beyond Compare: after a block copy, the next difference
     }
@@ -50,12 +50,15 @@ public sealed partial class ComparisonViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         Tabs.ActivationRequested -= OnTabActivated;
+        Tabs.Created -= OnTabCreated;
         Text.EditStateChanged -= OnTextStateChanged;
     }
 
+    private void OnTabCreated(TextSessionViewModel session) => session.Attach(this);
+
     /// <summary>The text on screen changed — an edit, a history step, a comparison of the buffers: what
     /// the toolbar offers follows it.</summary>
-    private void OnTextStateChanged()
+    internal void OnTextStateChanged()
     {
         RefreshEditState();
         if (IsTextView) CanExport = Text.FileResult is not null && !Text.IsDraft;
@@ -286,7 +289,7 @@ public sealed partial class ComparisonViewModel : ObservableObject, IDisposable
                 if (token.IsCancellationRequested || version != _folderSnapshotVersion) return;
                 _dispatcher.Post(() =>
                 {
-                    if (!IsBusy || version != _folderSnapshotVersion) return;
+                    if (!IsBusy || version != _folderSnapshotVersion || FolderResultFinal) return;
                     // A snapshot that replaces one already shown (a rare full one, mid-comparison) keeps
                     // the open folders and the picks, as the finished result does.
                     Folder.Show(tree, keepState: Tree is not null);
@@ -386,7 +389,10 @@ public sealed partial class ComparisonViewModel : ObservableObject, IDisposable
 
     private async Task ApplyFinalFolderResultAsync(ComparisonResult result, CancellationToken token)
     {
+        // A root snapshot still on its way here belongs to the comparison that just ended: its version no longer counts.
+        _folderSnapshotVersion++;
         FolderResult = result; FolderResultFinal = true;
+        CanOpenSelected = !IsTextView;   // the root wave may still have been on its way: the selection can be opened now
         // The finished comparison is another tree: the view model carries the open folders and each
         // side's selection over to it by path.
         var tree = await Task.Run(() => FolderTree.Build(result, token), token);
@@ -467,6 +473,7 @@ public sealed partial class ComparisonViewModel : ObservableObject, IDisposable
             string reason = error is null ? Lang.Get("status_path_restored") : Lang.Text(error);
             bool atRight = PathAtFaultIsRight(LeftPath, RightPath);
             if (CommittedLeft.Length > 0 || CommittedRight.Length > 0) { LeftPath = CommittedLeft; RightPath = CommittedRight; }
+            Status.Text = reason;
             PathErrorReported?.Invoke(atRight, reason);
             return;
         }
